@@ -56,6 +56,8 @@ pub struct Tab {
     pub gpu_offered: Cell<bool>,
     /// Shares its web process with an opener or popup (window.open).
     pub related: Cell<bool>,
+    /// The next commit is Kestrel's own content (error page, reader view): not history.
+    pub alt_pending: Cell<bool>,
 }
 
 pub type Action = (String, bool, Box<dyn Fn()>);
@@ -145,6 +147,7 @@ impl Tab {
             blocker_off: Cell::new(false),
             gpu_offered: Cell::new(false),
             related: Cell::new(false),
+            alt_pending: Cell::new(false),
         });
         tab.set_tab_layout(&settings::get().tab_position);
 
@@ -501,6 +504,7 @@ impl Tab {
                 Some(("Go back", "history.back()")),
             );
             let _ = cert;
+            t.alt_pending.set(true);
             v.load_alternate_html(&html, uri, None);
             let _ = t;
             true
@@ -587,6 +591,7 @@ impl Tab {
                 _ => "it crashed",
             };
             let html = crate::internal::error_page("This page stopped", &format!("The page's process ended because {why}."), &uri, Some(("Reload", "location.reload()")));
+            t.alt_pending.set(true);
             v.load_alternate_html(&html, &uri, None);
             let _ = t;
         });
@@ -684,7 +689,8 @@ impl Tab {
                 if (v.zoom_level() - zoom).abs() > 0.001 {
                     v.set_zoom_level(zoom);
                 }
-                if !self.private && !internal && !uri.starts_with("about:") {
+                let alt = self.alt_pending.replace(false);
+                if !self.private && !internal && !alt && !uri.starts_with("about:") {
                     let title = v.title().map(|t| t.to_string()).unwrap_or_default();
                     db::record_visit(&uri, &title, self.typed.replace(false));
                 }
@@ -745,6 +751,7 @@ impl Tab {
                     &format!("window.webkit.messageHandlers.kestrelInternal.postMessage({{cmd:'allow-http',host:{},url:{}}})", js_str(&host), js_str(&orig)),
                 )),
             );
+            self.alt_pending.set(true);
             v.load_alternate_html(&html, uri, None);
             return true;
         }
@@ -754,7 +761,8 @@ impl Tab {
             uri,
             Some(("Try again", "location.reload()")),
         );
-        v.load_alternate_html(&html, uri, None);
+        self.alt_pending.set(true);
+            v.load_alternate_html(&html, uri, None);
         true
     }
 

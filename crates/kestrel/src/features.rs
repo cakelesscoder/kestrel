@@ -466,6 +466,7 @@ pub fn reader(tab: &Rc<Tab>) {
         );
         if let Some(v) = t.view() {
             t.reader_pending.set(true);
+            t.alt_pending.set(true);
             v.load_alternate_html(&html, &uri, Some(&uri));
         }
     });
