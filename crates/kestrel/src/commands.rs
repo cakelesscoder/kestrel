@@ -48,6 +48,7 @@ const LIST: &[Cmd] = &[
     Cmd { name: "yank-title", title: "Copy page title", keys: "yt" },
     Cmd { name: "yank-md", title: "Copy as Markdown link", keys: "ym" },
     Cmd { name: "paste-open", title: "Open address from clipboard", keys: "p / P" },
+    Cmd { name: "external", title: "Open page in other browser (WebGPU, DRM video)", keys: "Ctrl+Shift+E" },
     Cmd { name: "reload", title: "Reload", keys: "Ctrl+R  r" },
     Cmd { name: "reload-hard", title: "Reload, bypassing cache", keys: "Ctrl+Shift+R  R" },
     Cmd { name: "zoom-in", title: "Zoom in", keys: "Ctrl++  +" },
@@ -226,6 +227,14 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
                 }
             });
         }
+        "external" => {
+            if let Some(t) = tab {
+                match crate::engine::open_external(&t.uri()) {
+                    Ok(p) => win.toast(&format!("Opened in {p}")),
+                    Err(e) => win.toast(&e),
+                }
+            }
+        }
         "reload" => {
             if let Some(v) = view {
                 v.reload();
@@ -378,6 +387,19 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
                     if !sel.trim().is_empty() {
                         w.open_in_new_tab(&resolve_input(sel.trim()), false, Some(&opener));
                     }
+                });
+            }
+        }
+        "jseval" | "js" => {
+            if let Some(v) = view {
+                let w = win.clone();
+                v.evaluate_javascript(arg, None, None, gtk::gio::Cancellable::NONE, move |r| {
+                    let text = match r {
+                        Ok(val) => javascriptcore::ValueExt::to_json(&val, 0).map(|s| s.to_string()).unwrap_or_else(|| "undefined".into()),
+                        Err(e) => format!("Error: {}", e.message()),
+                    };
+                    eprintln!("jseval: {text}");
+                    w.toast(&text.chars().take(400).collect::<String>());
                 });
             }
         }

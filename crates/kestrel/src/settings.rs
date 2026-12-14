@@ -88,6 +88,10 @@ pub struct Settings {
     /// "on-demand" | "always" | "never"
     pub hardware_acceleration: String,
     pub developer_tools: bool,
+    /// Browser for pages Kestrel's engine can't run (WebGPU, DRM video). "" = find one.
+    pub external_browser: String,
+    /// SharedArrayBuffer for cross-origin-isolated pages (WASM games/apps). Needs a restart.
+    pub shared_array_buffer: bool,
     /// WebKit feature flags the user switched (identifier → on/off), e.g. WebGPU.
     pub features: BTreeMap<String, bool>,
 }
@@ -152,7 +156,9 @@ impl Default for Settings {
             translate_endpoint: String::new(),
             hardware_acceleration: "on-demand".into(),
             developer_tools: true,
-            features: BTreeMap::from([("WebGPU".to_string(), true)]),
+            external_browser: String::new(),
+            shared_array_buffer: false,
+            features: BTreeMap::new(),
         }
     }
 }

@@ -1307,6 +1307,8 @@ impl BrowserWindow {
                 t.passthrough.set(on);
                 t.show_badge();
             }));
+            let ext = engine::external_browser().map(|b| b.split_whitespace().next().unwrap_or("").to_string()).unwrap_or_else(|| "another browser".into());
+            toggle(&format!("Always open in {ext} (WebGPU, DRM)"), "external", false, Rc::new(|_| {}));
             let t = tab.clone();
             toggle("WebRTC (calls)", "webrtc", s.webrtc, Rc::new(move |_| {
                 *t.settings_host.borrow_mut() = String::new();

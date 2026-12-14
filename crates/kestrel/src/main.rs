@@ -81,8 +81,14 @@ fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--features") {
         gtk::init().expect("gtk");
-        for f in engine::all_feature_ids() {
-            println!("{f}");
+        let v = engine::features_json();
+        for f in v.as_array().into_iter().flatten() {
+            println!("{} status={} default={} enabled(after apply)={}", f["id"], f["status"], f["default"], f["enabled"]);
+        }
+        if args.iter().any(|a| a == "--all") {
+            for f in engine::all_feature_ids() {
+                println!("{f}");
+            }
         }
         return glib::ExitCode::SUCCESS;
     }
@@ -91,6 +97,11 @@ fn main() -> glib::ExitCode {
         unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
 
+    // JavaScriptCore only has a process-wide switch for SharedArrayBuffer; pages that aren't
+    // cross-origin isolated have it taken away again by engine::SAB_GUARD.
+    if settings::get().shared_array_buffer {
+        unsafe { std::env::set_var("JSC_useSharedArrayBuffer", "1") };
+    }
     glib::set_prgname(Some("kestrel"));
     glib::set_application_name("Kestrel");
     let app = gtk::Application::new(Some(theme::APP_ID), gio::ApplicationFlags::HANDLES_COMMAND_LINE);

@@ -46,6 +46,7 @@ pub fn handle(win: &Rc<BrowserWindow>, ev: &gdk::EventKey) -> bool {
                 return true;
             }
             (k::l, true) => Some("translate"),
+            (k::e, true) => Some("external"),
             (k::l, false) | (k::e, false) => {
                 win.focus_url();
                 return true;

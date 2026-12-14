@@ -53,6 +53,7 @@ pub struct Tab {
     pub reader: Cell<bool>,
     pub reader_pending: Cell<bool>,
     pub blocker_off: Cell<bool>,
+    pub gpu_offered: Cell<bool>,
 }
 
 pub type Action = (String, bool, Box<dyn Fn()>);
@@ -140,6 +141,7 @@ impl Tab {
             reader: Cell::new(false),
             reader_pending: Cell::new(false),
             blocker_off: Cell::new(false),
+            gpu_offered: Cell::new(false),
         });
         tab.set_tab_layout(&settings::get().tab_position);
 
@@ -599,6 +601,39 @@ impl Tab {
         crate::features::attach(self, view, ucm);
     }
 
+    /// Offer to open a WebGPU page in a browser that has it (once per page).
+    pub fn offer_webgpu(self: &Rc<Self>) {
+        if self.gpu_offered.replace(true) {
+            return;
+        }
+        let Some(browser) = engine::external_browser() else { return };
+        let name = browser.split_whitespace().next().unwrap_or("").to_string();
+        let pretty = name.split(['-', '/']).next_back().unwrap_or(&name).to_string();
+        let pretty = pretty[..1].to_uppercase() + &pretty[1..];
+        let (u1, u2, host) = (self.uri(), self.uri(), self.host());
+        let private = self.private;
+        let w1 = Rc::downgrade(self);
+        self.infobar(
+            &format!("This page needs WebGPU, which Kestrel's engine (WebKitGTK) doesn't have yet. Open it in {pretty}?"),
+            vec![
+                (format!("Open in {pretty}"), true, Box::new(move || {
+                    let _ = engine::open_external(&u1);
+                })),
+                (format!("Always for {host}"), false, Box::new(move || {
+                    if !private {
+                        db::site_set(&host, "external", Some("1"));
+                    }
+                    let _ = engine::open_external(&u2);
+                    if let Some(t) = w1.upgrade() {
+                        if let Some(w) = t.window() {
+                            w.toast("This site will open there from now on (change it in the shield menu)");
+                        }
+                    }
+                })),
+            ],
+        );
+    }
+
     fn update_icon(&self, v: &WebView) {
         if let Some(surface) = v.favicon() {
             let (w, h) = match gtk::cairo::ImageSurface::try_from(surface.clone()) {
@@ -620,6 +655,7 @@ impl Tab {
             LoadEvent::Started => {
                 self.clear_infobars_soft();
                 self.translated.set(false);
+                self.gpu_offered.set(false);
                 self.reader.set(self.reader_pending.replace(false));
             }
             LoadEvent::Committed => {
@@ -734,6 +770,35 @@ impl Tab {
                     }
                 }
                 let s = settings::get();
+                // Sites marked to open in another browser (WebGPU, DRM…).
+                let target_host = engine::host_of(&uri);
+                if !target_host.is_empty() && db::site_get(&target_host, "external").as_deref() == Some("1") && !nd.frame_name().is_some_and(|f| !f.is_empty()) {
+                    decision.ignore();
+                    match engine::open_external(&uri) {
+                        Ok(prog) => {
+                            if let Some(w) = self.window() {
+                                w.toast(&format!("Opened {target_host} in {prog}"));
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(w) = self.window() {
+                                w.toast(&e);
+                            }
+                        }
+                    }
+                    if v.uri().is_none_or(|u| u.is_empty() || u.starts_with("kestrel://newtab")) && v.back_forward_list().is_none_or(|l| l.length() <= 1) {
+                        // Nothing else in this tab: don't leave an empty tab behind.
+                        let me = self.clone();
+                        glib::idle_add_local_once(move || {
+                            if let Some(w) = me.window() {
+                                if w.tabs.borrow().len() > 1 {
+                                    w.close_tab(&me);
+                                }
+                            }
+                        });
+                    }
+                    return true;
+                }
                 if let Some(clean) = crate::blocker::clean_url(&uri) {
                     if clean != uri {
                         decision.ignore();
@@ -912,6 +977,7 @@ impl Tab {
                     _ => {}
                 }
             }
+            "needs-webgpu" => self.offer_webgpu(),
             _ => crate::features::page_message(self, msg),
         }
     }

@@ -75,6 +75,8 @@ const sections = [
   ['engine', 'Engine', [
     ['hardware_acceleration', 'select', 'Hardware acceleration', '', [['on-demand', 'On'], ['never', 'Off (software)']]],
     ['developer_tools', 'bool', 'Developer tools (F12)'],
+    ['shared_array_buffer', 'bool', 'SharedArrayBuffer on isolated pages (restart)', 'Some WebAssembly games and apps need it. Only pages that opt in with cross-origin isolation get it; others have it removed.'],
+    ['external_browser', 'text', 'Browser for pages Kestrel can\'t run', 'WebKitGTK has no WebGPU or DRM (Netflix, Spotify) yet. Such pages are offered here, or always sent there per site. Blank = first of firefox, librewolf, chromium, chrome, brave.'],
     ['__features', 'features', 'Web platform features'],
   ]],
 ];

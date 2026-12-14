@@ -32,6 +32,13 @@
 
   if (!top) { window.KestrelPage = {}; return; }
 
+  // Pages that need WebGPU (WebKitGTK has no WebGPU backend yet) usually say so.
+  const checkGpu = () => {
+    const t = (document.body && document.body.innerText || '').slice(0, 20000);
+    if (/WebGPU/i.test(t) && /(not (supported|available|enabled)|unsupported|isn.?t (supported|available)|requires?|doesn.?t (support|have)|has no|no webgpu|without webgpu|enable)/i.test(t)) post({ t: 'needs-webgpu' });
+  };
+  window.addEventListener('load', () => setTimeout(checkGpu, 2500));
+
   // ---------- scrolling ----------
   const scrollable = (el) => {
     if (!el || el === document.body || el === document.documentElement) return false;

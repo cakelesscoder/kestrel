@@ -154,9 +154,40 @@ pub fn content_manager() -> UserContentManager {
         &[],
         &[],
     ));
+    if std::env::var_os("JSC_useSharedArrayBuffer").is_some() {
+        ucm.add_script(&UserScript::new(SAB_GUARD, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, &[], &[]));
+    }
     crate::blocker::attach(&ucm);
     ucm
 }
+
+/// The browser used for pages Kestrel can't run: setting, else the first one installed.
+pub fn external_browser() -> Option<String> {
+    let s = settings::get().external_browser;
+    if !s.trim().is_empty() {
+        return Some(s);
+    }
+    ["firefox", "librewolf", "chromium", "google-chrome-stable", "brave", "vivaldi-stable", "zen-browser"]
+        .iter()
+        .find(|b| gtk::glib::find_program_in_path(b).is_some())
+        .map(|b| b.to_string())
+}
+
+pub fn open_external(uri: &str) -> Result<String, String> {
+    let b = external_browser().ok_or("No other browser found. Set one in Settings → Engine.")?;
+    let mut parts = b.split_whitespace();
+    let prog = parts.next().unwrap_or_default().to_string();
+    std::process::Command::new(&prog).args(parts).arg(uri).spawn().map_err(|e| format!("Couldn't start {prog}: {e}"))?;
+    Ok(prog)
+}
+
+/// Keeps SharedArrayBuffer (and shared wasm memory) to cross-origin-isolated pages, as other
+/// browsers do (Spectre: it makes a high-resolution timer).
+pub const SAB_GUARD: &str = "(() => { if (self.crossOriginIsolated) return; \
+  try { delete self.SharedArrayBuffer; } catch (_) {} \
+  if (self.WebAssembly && WebAssembly.Memory) { const M = WebAssembly.Memory; \
+    const W = function Memory(d) { if (d && d.shared) throw new TypeError('Shared memory needs a cross-origin isolated page'); return new M(d); }; \
+    W.prototype = M.prototype; Object.defineProperty(WebAssembly, 'Memory', { value: W, writable: true, configurable: true }); } })();";
 
 /// Host part of a URL ("" when none).
 pub fn host_of(uri: &str) -> String {
@@ -204,6 +235,8 @@ const SHOWN_FEATURES: &[&str] = &[
     "WebAuthenticationEnabled", "WebTransport", "WebTransportEnabled", "GamepadsEnabled", "Gamepads", "OffscreenCanvasEnabled",
     "WebAssemblyEnabled", "ScreenWakeLockAPIEnabled", "ViewTransitionsEnabled", "CSSAnchorPositioning", "LazyImageLoadingEnabled",
     "WebGLEnabled", "WebGL2Enabled", "AcceleratedCompositing", "MediaSessionEnabled", "PictureInPictureAPIEnabled",
+    "CrossOriginEmbedderPolicy", "CrossOriginOpenerPolicy", "FileSystem", "AccessHandle", "FileSystemWritableStream", "StorageAPI",
+    "StorageAPIEstimate", "SiteIsolation", "WebCodecsVideo", "WebCodecsAudio", "WebCodecsAV1", "WebAuthentication", "WebXR",
 ];
 
 fn with_features<T>(f: impl FnOnce(&[(*mut ffi::Feature, String)]) -> T) -> T {
@@ -223,10 +256,14 @@ fn with_features<T>(f: impl FnOnce(&[(*mut ffi::Feature, String)]) -> T) -> T {
 }
 
 /// Apply the user's feature switches (e.g. WebGPU) to a view's settings.
+/// Web platform features Safari ships but the GTK port leaves off: origin-private file
+/// system, storage estimates/persistence. Web apps and games rely on them.
+const DEFAULT_ON: &[&str] = &["FileSystem", "AccessHandle", "FileSystemWritableStream", "StorageAPI", "StorageAPIEstimate"];
+
 pub fn apply_features(ws: &WkSettings) {
-    let wanted = settings::get().features;
-    if wanted.is_empty() {
-        return;
+    let mut wanted = settings::get().features;
+    for f in DEFAULT_ON {
+        wanted.entry(f.to_string()).or_insert(true);
     }
     use gtk::glib::translate::ToGlibPtr;
     let raw: *mut webkit2gtk_sys::WebKitSettings = ws.to_glib_none().0;
@@ -249,6 +286,7 @@ pub fn set_feature(id: &str, enabled: bool) {
 pub fn features_json() -> serde_json::Value {
     let wanted = settings::get().features;
     let probe = WkSettings::new();
+    apply_features(&probe);
     use gtk::glib::translate::ToGlibPtr;
     let raw: *mut webkit2gtk_sys::WebKitSettings = probe.to_glib_none().0;
     with_features(|items| {
@@ -261,7 +299,7 @@ pub fn features_json() -> serde_json::Value {
                 continue;
             }
             let default = unsafe { ffi::webkit_feature_get_default_value(*f) } != 0;
-            let on = wanted.get(id).copied().unwrap_or(unsafe { ffi::webkit_settings_get_feature_enabled(raw, *f) } != 0);
+            let on = unsafe { ffi::webkit_settings_get_feature_enabled(raw, *f) } != 0;
             out.push(serde_json::json!({
                 "id": id, "name": cstr(unsafe { ffi::webkit_feature_get_name(*f) }),
                 "category": cstr(unsafe { ffi::webkit_feature_get_category(*f) }),
