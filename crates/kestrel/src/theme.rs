@@ -301,25 +301,27 @@ pub fn page_css() -> String {
 
 /// A blurred copy of the wallpaper for the window background (downscale then upscale: cheap
 /// and smooth). Cached by path, mtime and blur.
-fn blurred_wallpaper(path: &str, blur: u8) -> Option<PathBuf> {
+pub fn blurred_wallpaper(path: &str, blur: u8) -> Option<PathBuf> {
     let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     let key = format!("{:x}", {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (path, mtime, blur).hash(&mut h);
+        (path, mtime, blur, "boxblur-v2").hash(&mut h);
         h.finish()
     });
     let out = settings::cache_dir().join(format!("wall-{key}.jpg"));
     if out.exists() {
         return Some(out);
     }
-    // blur 0 → 1600 px (sharp), 100 → 24 px wide before scaling back up.
-    let small = (1600.0 * (1.0 - blur as f64 / 100.0).powf(2.2)).max(24.0) as i32;
-    let src = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, small, -1, true).ok()?;
-    let (w, h) = (1600, (1600.0 * src.height() as f64 / src.width() as f64) as i32);
-    // Two steps up give a smoother result than one big bilinear stretch.
-    let mid = src.scale_simple((small * 4).min(w), ((small * 4).min(w) as f64 * src.height() as f64 / src.width() as f64) as i32, gtk::gdk_pixbuf::InterpType::Hyper)?;
-    let big = mid.scale_simple(w, h, gtk::gdk_pixbuf::InterpType::Hyper)?;
+    // Work at 400 px wide, blur there with three box passes (≈ gaussian), then scale up:
+    // the upscale is smooth because the image is already soft. blur 0 = sharp.
+    let work = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 400, -1, true).ok()?;
+    let radius = (blur as f64 / 100.0 * 22.0).round() as usize;
+    if radius > 0 {
+        box_blur(&work, radius);
+    }
+    let (w, h) = (1600, (1600.0 * work.height() as f64 / work.width() as f64) as i32);
+    let big = work.scale_simple(w, h, gtk::gdk_pixbuf::InterpType::Bilinear)?;
     // Old copies go.
     if let Ok(rd) = std::fs::read_dir(settings::cache_dir()) {
         for e in rd.flatten() {
@@ -331,6 +333,43 @@ fn blurred_wallpaper(path: &str, blur: u8) -> Option<PathBuf> {
     }
     big.savev(&out, "jpeg", &[("quality", "88")]).ok()?;
     Some(out)
+}
+
+/// In-place three-pass box blur (horizontal + vertical each pass) on an RGBA pixbuf.
+fn box_blur(pb: &gtk::gdk_pixbuf::Pixbuf, r: usize) {
+    let (w, h, stride, ch) = (pb.width() as usize, pb.height() as usize, pb.rowstride() as usize, pb.n_channels() as usize);
+    let px = unsafe { pb.pixels() };
+    let mut buf = vec![0f32; w.max(h) * ch];
+    for _ in 0..3 {
+        for y in 0..h {
+            let row = y * stride;
+            for i in 0..w * ch {
+                buf[i] = px[row + i] as f32;
+            }
+            blur_line(&buf[..w * ch], w, ch, r, |x, c, v| px[row + x * ch + c] = v);
+        }
+        for x in 0..w {
+            for y in 0..h {
+                for c in 0..ch {
+                    buf[y * ch + c] = px[y * stride + x * ch + c] as f32;
+                }
+            }
+            blur_line(&buf[..h * ch], h, ch, r, |y, c, v| px[y * stride + x * ch + c] = v);
+        }
+    }
+}
+
+/// Running-average blur of one line of samples (`ch` channels), edges clamped.
+fn blur_line(src: &[f32], n: usize, ch: usize, r: usize, mut out: impl FnMut(usize, usize, u8)) {
+    let win = (2 * r + 1) as f32;
+    for c in 0..ch {
+        let at = |i: isize| src[(i.clamp(0, n as isize - 1) as usize) * ch + c];
+        let mut sum: f32 = (-(r as isize)..=r as isize).map(at).sum();
+        for i in 0..n {
+            out(i, c, (sum / win).round().clamp(0.0, 255.0) as u8);
+            sum += at(i as isize + r as isize + 1) - at(i as isize - r as isize);
+        }
+    }
 }
 
 /// Stylesheet for the browser's own GTK widgets.

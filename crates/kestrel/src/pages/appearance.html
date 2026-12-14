@@ -1,0 +1,778 @@
+<style>
+.ap{--a2:var(--accent2,var(--accent));--on2:var(--on-accent2,var(--on-accent));--soft2:var(--accent2-soft,var(--accent-soft));--pnl:var(--panel,var(--bg-solid));--rad:var(--radius,14px);--grad2:linear-gradient(90deg,var(--accent),var(--a2));max-width:1060px;margin:0 auto;padding:0 28px 90px}
+.ap :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ap button{font:inherit}
+/* ---------- sticky header with the live preview ---------- */
+.hd{position:sticky;top:0;z-index:5;padding:14px 28px 12px;margin:0 -28px;background:var(--bg-solid);background:var(--hdbg,color-mix(in srgb,var(--bg-solid) 95%,transparent));-webkit-backdrop-filter:blur(18px) saturate(1.2);backdrop-filter:blur(18px) saturate(1.2);border-bottom:1px solid transparent;transition:border-color .2s,box-shadow .2s}
+.hd.stuck{border-bottom-color:var(--border);box-shadow:0 12px 30px -20px rgba(0,0,0,.6)}
+.navrow{display:flex;align-items:center;gap:12px;margin-top:12px}
+.navrow .jump{flex:1;margin:0}
+.hd.unpinned{position:relative}
+.ttl{display:flex;align-items:flex-end;gap:16px;padding-top:30px}
+.ttl h1{margin:0;font-size:28px;letter-spacing:-.02em}
+.ttl h1 span{background:var(--grad2);-webkit-background-clip:text;background-clip:text;color:transparent}
+.ttl .sub{font-size:13px;margin-top:2px}
+.ttl .grow{flex:1}
+.status{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;white-space:nowrap}
+.status i{width:7px;height:7px;border-radius:50%;background:var(--muted);transition:background .2s,box-shadow .2s}
+.status.saving i{background:var(--a2);box-shadow:0 0 0 4px var(--soft2)}
+.status.ok i{background:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
+.status.err{color:#e06c75}.status.err i{background:#e06c75}
+.icobtn{display:inline-grid;place-items:center;width:32px;height:32px;padding:0;border-radius:10px;background:var(--surface2);border:1px solid var(--border);color:var(--muted);cursor:pointer}
+.icobtn:hover{color:var(--fg);border-color:var(--accent)}
+.icobtn[aria-pressed=true]{color:var(--accent)}
+.icobtn svg{width:16px;height:16px}
+.stage{position:relative;border-radius:18px;overflow:hidden;border:1px solid var(--border);box-shadow:0 18px 50px -18px rgba(0,0,0,.55),inset 0 0 0 1px rgba(255,255,255,.03);transition:height .25s}
+.desk{position:absolute;inset:0;background-size:cover;background-position:center}
+.desk.checker{background-color:#2a2a30;background-image:linear-gradient(45deg,rgba(255,255,255,.06) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.06) 75%),linear-gradient(45deg,rgba(255,255,255,.06) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.06) 75%);background-size:22px 22px;background-position:0 0,11px 11px}
+.desk .blob{position:absolute;border-radius:50%;filter:blur(30px);opacity:.85}
+.desk .dwin{position:absolute;left:58%;top:12%;width:34%;height:60%;border-radius:12px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);box-shadow:0 10px 30px rgba(0,0,0,.4)}
+.desk .dwin::before{content:'';position:absolute;left:14px;right:14px;top:14px;height:10px;border-radius:5px;background:rgba(255,255,255,.18);box-shadow:0 22px 0 -2px rgba(255,255,255,.1),0 40px 0 -2px rgba(255,255,255,.1),0 58px 0 -2px rgba(255,255,255,.1)}
+.scaler{position:absolute;left:50%;top:50%;transform-origin:center;width:1240px;height:330px}
+.jump{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}
+.jump a{font-size:12.5px;color:var(--muted);padding:5px 12px;border-radius:20px;background:var(--surface);border:1px solid var(--border);text-decoration:none}
+.jump a:hover{color:var(--fg);border-color:var(--accent)}
+.jump a.on{color:var(--on-accent);background:var(--accent);border-color:transparent}
+
+/* ---------- preview: a browser drawn at real size, then scaled ---------- */
+.w{position:absolute;inset:0;border-radius:var(--wr);overflow:hidden;display:flex;color:var(--pt);font:var(--pfs)/1.4 "Inter","Cantarell",system-ui,sans-serif;box-shadow:0 24px 60px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08)}
+.w .wbg{position:absolute;inset:0;z-index:0}
+.w .wbg.wall{inset:-40px;background-size:cover;background-position:center}
+.w .wdim{position:absolute;inset:0;z-index:0}
+.w>*:not(.wbg):not(.wdim){position:relative;z-index:1}
+.w.col{flex-direction:column}.w.row{flex-direction:row}
+.w .main{flex:1;display:flex;flex-direction:column;min-width:0}
+.tb{display:flex;gap:var(--tgap);padding:5px 7px;background:var(--tabsbg);flex:none;align-items:center}
+.tb.vert{flex-direction:column;align-items:stretch;width:var(--tvw);padding:8px 6px}
+.tb.inrow{background:transparent;flex:1;min-width:0}
+.tb.b-bottom{box-shadow:inset 0 -1px var(--pborder)}.tb.b-top{box-shadow:inset 0 1px var(--pborder)}.tb.b-right{box-shadow:inset -1px 0 var(--pborder)}.tb.b-left{box-shadow:inset 1px 0 var(--pborder)}
+.t{position:relative;display:flex;align-items:center;gap:8px;height:var(--th);padding:0 10px;border-radius:var(--trad);flex:0 1 var(--tmax);min-width:var(--tmin);color:var(--pmuted);overflow:hidden;font-size:.93em}
+.tb.vert .t{flex:none;min-width:0;max-width:none}
+.t span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t .fi{width:15px;height:15px;border-radius:4px;flex:none;display:grid;place-items:center;font-size:9px;font-weight:800;color:#fff}
+.t .x{width:16px;height:16px;flex:none;display:grid;place-items:center;border-radius:5px;opacity:0;color:var(--pmuted)}
+.t .x svg{width:10px;height:10px}
+.cl-always .t .x,.cl-hover .t.hov .x,.cl-selected .t.sel .x{opacity:1}
+.t.hov{background:var(--phover);color:var(--pt)}
+.t.sel{background:var(--selbg);color:var(--pt)}
+.noicons .t .fi{display:none}
+.iconly .t span,.iconly .t .x{display:none}.iconly .t{justify-content:center;padding:0}
+.t.sel.ind{background-image:var(--indimg);background-size:var(--indsize);background-position:var(--indpos);background-repeat:no-repeat}
+.newt{width:26px;height:26px;display:grid;place-items:center;color:var(--pmuted);flex:none;border-radius:7px}
+.newt svg{width:13px;height:13px}
+.tl{display:flex;align-items:center;gap:3px;padding:5px 7px;background:var(--toolbg);flex:none;position:relative}
+.tl .ib{width:30px;height:30px;display:grid;place-items:center;color:var(--pt);border-radius:var(--prs);flex:none}
+.tl .ib.dim{opacity:.4}
+.tl .ib svg{width:16px;height:16px}
+.url{flex:1 1 auto;min-width:200px;max-width:var(--umax);margin:0 auto;height:var(--uh);border-radius:var(--ur);display:flex;align-items:center;gap:9px;padding:0 12px;font-size:var(--ufs);background:var(--urlbg);box-shadow:inset 0 0 0 1px var(--urlbd);color:var(--pt)}
+.url svg{width:14px;height:14px;color:var(--pacc);flex:none}
+.url .h{color:var(--pmuted)}
+.tl.single{flex:0 0 auto;background:var(--toolbg)}
+.single .url{flex:none;width:var(--uw1);min-width:0;margin:0 4px}
+.srow .tb{flex:1;min-width:0;background:transparent}
+.prog{position:absolute;left:0;height:2px;width:62%;background:linear-gradient(90deg,var(--pacc),var(--pacc2));border-radius:0 2px 2px 0}
+.prog.at-b{bottom:0}.prog.at-t{top:0}
+.pg{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:0;position:relative}
+.pg .ck{font-size:58px;font-weight:250;letter-spacing:-.03em;line-height:1}
+.pg .sr{width:440px;height:40px;border-radius:var(--wr2);background:var(--pcard);display:flex;align-items:center;padding:0 16px;color:var(--pmuted);font-size:.95em;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.pg .sites{display:flex;gap:10px;margin-top:6px}
+.pg .site{width:78px;height:66px;border-radius:var(--wr2);background:var(--pcard);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.pg .site b{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:var(--pacc-soft);color:var(--pacc);font-size:12px}
+.pg .site i{width:40px;height:5px;border-radius:3px;background:var(--pmuted);opacity:.45}
+.pg .site:nth-child(even) b{background:var(--pacc2-soft);color:var(--pacc2)}
+
+/* ---------- sections ---------- */
+.sec{margin-top:26px;scroll-margin-top:var(--hdh,330px)}
+.sech{display:flex;align-items:center;gap:12px;margin:0 2px 12px}
+.sech .bad{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);flex:none}
+.sech .bad svg{width:18px;height:18px}
+.sech h2{margin:0;font-size:17px;text-transform:none;letter-spacing:-.01em;color:var(--fg)}
+.sech .sub{font-size:12.5px}
+.box{background:var(--surface);border:1px solid var(--border);border-radius:var(--rad);overflow:hidden}
+.r{display:grid;grid-template-columns:minmax(200px,1fr) auto;gap:10px 22px;align-items:center;padding:13px 18px}
+.r+.r,.grp+.r,.r+.grp{border-top:1px solid var(--border)}
+.r.col{grid-template-columns:1fr}
+.r.off{opacity:.45}
+.r .l b{font-weight:560;display:block}
+.r .d{color:var(--muted);font-size:12.5px;margin-top:1px;line-height:1.45}
+.r .d code{font-size:11.5px;background:var(--surface2);padding:0 5px;border-radius:5px}
+.r .ctl{display:flex;align-items:center;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.grp{background:linear-gradient(180deg,var(--accent-soft),transparent 70%);background:color-mix(in srgb,var(--accent) 5%,transparent)}
+.sub-h{font-size:11.5px;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);padding:14px 18px 0}
+/* segmented */
+.seg{display:inline-flex;background:var(--surface2);border:1px solid var(--border);border-radius:999px;padding:3px;gap:2px}
+.seg button{height:28px;padding:0 13px;border-radius:999px;border:none;background:transparent;color:var(--muted);cursor:pointer;font-size:13px;font-weight:550;display:inline-flex;align-items:center;gap:6px;transition:background .15s,color .15s,box-shadow .15s}
+.seg button:hover{color:var(--fg)}
+.seg button[aria-checked=true]{background:var(--accent);color:var(--on-accent);box-shadow:0 2px 10px -2px var(--accent)}
+.seg button svg{width:14px;height:14px}
+.seg.big button{height:34px;padding:0 18px;font-size:13.5px}
+/* slider */
+.sl{display:flex;align-items:center;gap:12px}
+.sl input{-webkit-appearance:none;appearance:none;width:230px;height:22px;background:transparent;padding:0;border:none;cursor:pointer;margin:0}
+.sl input::-webkit-slider-runnable-track{height:6px;border-radius:6px;background:linear-gradient(90deg,var(--accent),var(--a2)) 0/var(--p,50%) 100% no-repeat,var(--surface2);box-shadow:inset 0 0 0 1px var(--border)}
+.sl input::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-6px;border-radius:50%;background:var(--bg-solid);border:3px solid var(--accent);box-shadow:0 2px 8px rgba(0,0,0,.35);transition:transform .12s}
+.sl input:hover::-webkit-slider-thumb,.sl input:focus-visible::-webkit-slider-thumb{transform:scale(1.15)}
+.sl input:focus-visible{outline:none}.sl input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 5px var(--accent-soft)}
+.sl output{min-width:54px;text-align:center;font-variant-numeric:tabular-nums;font-size:12.5px;padding:3px 8px;border-radius:8px;background:var(--surface2);color:var(--fg)}
+/* switch */
+.tg{width:44px;height:26px;border-radius:99px;padding:0;border:1px solid var(--border);background:var(--surface2);position:relative;cursor:pointer;transition:background .18s,border-color .18s;flex:none}
+.tg::after{content:'';position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:var(--muted);transition:transform .18s cubic-bezier(.3,1.4,.5,1),background .18s}
+.tg[aria-checked=true]{background:var(--accent);border-color:transparent}
+.tg[aria-checked=true]::after{transform:translateX(18px);background:var(--on-accent)}
+/* visual tiles */
+.tiles{display:flex;gap:10px;flex-wrap:wrap}
+.tile{width:118px;padding:7px 7px 8px;border-radius:13px;background:var(--surface2);border:1.5px solid transparent;color:var(--muted);cursor:pointer;display:flex;flex-direction:column;gap:7px;font-size:12.5px;font-weight:550;text-align:center;transition:border-color .15s,transform .12s,box-shadow .15s,color .15s}
+.tile:hover{transform:translateY(-1px);color:var(--fg)}
+.tile[aria-checked=true]{border-color:var(--accent);color:var(--fg);box-shadow:0 0 0 4px var(--accent-soft)}
+.tile.sm{width:86px}
+.art{height:62px;border-radius:8px;background:var(--bg-solid);position:relative;overflow:hidden;box-shadow:inset 0 0 0 1px var(--border)}
+.tile.sm .art{height:46px}
+.art i{position:absolute;display:block}
+.art .deskart{background:radial-gradient(circle at 25% 30%,var(--accent) 0,transparent 55%),radial-gradient(circle at 80% 75%,var(--a2) 0,transparent 55%),#2a2a35}
+/* theme cards */
+.themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:12px;padding:4px 18px 18px}
+.tc{padding:0;border-radius:14px;border:1.5px solid var(--border);background:var(--tb);cursor:pointer;overflow:hidden;text-align:left;position:relative;transition:transform .14s,box-shadow .14s,border-color .14s}
+.tc:hover{transform:translateY(-2px);box-shadow:0 10px 26px -10px rgba(0,0,0,.6)}
+.tc[aria-checked=true]{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
+.tc .mb{height:92px;margin:8px 8px 0;border-radius:9px 9px 0 0;background:var(--tbg);overflow:hidden;display:flex;flex-direction:column;box-shadow:0 0 0 1px rgba(127,127,127,.18)}
+.mb .mt{height:19px;background:var(--tp);display:flex;align-items:center;gap:3px;padding:0 5px}
+.mb .mt i{height:11px;width:34px;border-radius:4px;background:var(--tt);opacity:.12}
+.mb .mt i.on{opacity:1;background:color-mix(in srgb,var(--tt) 14%,transparent);box-shadow:inset 0 -2px var(--ta)}
+.mb .mu{height:17px;background:var(--tp);display:flex;align-items:center;padding:0 5px 3px;gap:4px}
+.mb .mu i{flex:1;height:10px;border-radius:5px;background:var(--tt);opacity:.1}
+.mb .mu b{width:6px;height:6px;border-radius:50%;background:var(--ta2)}
+.mb .mc{flex:1;padding:9px 10px;display:flex;flex-direction:column;gap:5px}
+.mb .mc i{height:5px;border-radius:3px;background:var(--tt);opacity:.55;width:70%}
+.mb .mc i+i{opacity:.25;width:88%}
+.mb .mc span{display:flex;gap:5px;margin-top:3px}
+.mb .mc span b{height:11px;width:32px;border-radius:6px;background:var(--ta)}
+.mb .mc span b+b{background:var(--ta2);width:18px}
+.tc .nm{display:flex;align-items:center;gap:8px;padding:8px 11px 10px;color:var(--tt);font-weight:600;font-size:13px;background:var(--tp)}
+.tc .nm .dots{margin-left:auto;display:flex}
+.tc .nm .dots i{width:11px;height:11px;border-radius:50%;background:var(--ta);box-shadow:0 0 0 2px var(--tp)}
+.tc .nm .dots i+i{background:var(--ta2);margin-left:-3px}
+.tc .chk{position:absolute;top:13px;right:13px;width:20px;height:20px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:none;place-items:center;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+.tc .chk svg{width:12px;height:12px}
+.tc[aria-checked=true] .chk{display:grid}
+/* swatches */
+.sw{display:grid;grid-template-columns:repeat(16,26px);gap:5px}
+.sw button{width:26px;height:26px;border-radius:8px;border:none;padding:0;cursor:pointer;position:relative;box-shadow:inset 0 0 0 1px rgba(127,127,127,.25);transition:transform .12s}
+.sw button:hover{transform:scale(1.12)}
+.sw button[aria-checked=true]{box-shadow:0 0 0 2px var(--bg-solid),0 0 0 4px var(--fg);transform:scale(1.05)}
+.sw button small{position:absolute;inset:auto 0 -16px;font-size:9.5px;color:var(--muted);text-align:center}
+.wallrow{display:flex;gap:14px;align-items:center}
+.wthumb{width:96px;height:58px;border-radius:10px;background:var(--surface2) center/cover;box-shadow:inset 0 0 0 1px var(--border);flex:none}
+.auto{height:26px;padding:0 11px;border-radius:8px;font-size:12px}
+.auto[aria-checked=true]{background:var(--a2);color:var(--on2);border-color:transparent}
+/* colours */
+.cols{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;padding:4px 18px 18px}
+.cf{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:13px;background:var(--surface2);border:1px solid var(--border);cursor:pointer;position:relative}
+.cf:hover,.cf:focus-within{border-color:var(--accent)}
+.cf .chip{height:54px;border-radius:9px;box-shadow:inset 0 0 0 1px rgba(127,127,127,.3)}
+.cf b{font-size:12.5px;font-weight:600}
+.cf span{font:11.5px ui-monospace,monospace;color:var(--muted);text-transform:uppercase}
+.cf input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.ov{display:flex;align-items:center;gap:8px}
+.ovc{display:flex;align-items:center;gap:8px;padding:4px 6px 4px 4px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);cursor:pointer;font-size:12.5px;position:relative}
+.ovc:hover,.ovc:focus-within{border-color:var(--accent)}
+.ovc i{width:26px;height:26px;border-radius:7px;box-shadow:inset 0 0 0 1px rgba(127,127,127,.3)}
+.ovc input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.ovc em{font-style:normal;font-size:10.5px;color:var(--accent);background:var(--accent-soft);padding:0 6px;border-radius:6px}
+.lnk{background:none;border:none;color:var(--muted);cursor:pointer;padding:4px 6px;font-size:12.5px;border-radius:7px}
+.lnk:hover{color:var(--fg);background:var(--surface2)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.chipt{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--border);background:transparent;color:var(--muted);cursor:pointer;font-size:12.5px}
+.chipt svg{width:14px;height:14px}
+.chipt[aria-checked=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--fg)}
+.chipt[aria-checked=true] svg{color:var(--accent)}
+.note{font-size:12.5px;color:var(--a2);margin-top:6px}
+.warn{display:flex;gap:12px;align-items:center;padding:12px 18px;color:var(--muted);font-size:12.5px;border-top:1px solid var(--border)}
+.warn svg{width:20px;height:20px;flex:none;color:var(--a2)}
+.warn code{font-size:11.5px;background:var(--surface2);padding:0 5px;border-radius:5px}
+.danger-zone{display:flex;align-items:center;gap:14px;justify-content:space-between}
+#resetall.armed{background:#e06c75;color:#fff;border-color:transparent}
+@media (max-width:820px){.cols{grid-template-columns:repeat(3,1fr)}.sw{grid-template-columns:repeat(8,26px)}.r{grid-template-columns:1fr}.r .ctl{justify-content:flex-start}}
+</style>
+<div class=ap id=ap>
+  <div class=ttl>
+    <div class=grow><h1><span>Appearance</span></h1><div class=sub>Colours, transparency and layout. Every change applies to all windows as you make it.</div></div>
+  </div>
+  <header class=hd id=hd>
+    <div class=stage id=stage role=img aria-label="Live preview of the browser with these settings"><div class=desk id=desk></div><div class=scaler id=scaler></div></div>
+    <div class=navrow>
+      <nav class=jump id=jump><a href="#s-theme">Theme</a><a href="#s-bg">Background</a><a href="#s-tabs">Tabs</a><a href="#s-bar">Address bar</a><a href="#s-gen">General</a></nav>
+      <div class=status id=status><i></i><span>Up to date</span></div>
+      <button class=icobtn id=pin aria-pressed=true title="Keep the preview in view while scrolling" aria-label="Pin preview"><svg viewBox="0 0 16 16" fill=none stroke=currentColor stroke-width=1.6 stroke-linecap=round stroke-linejoin=round><path d="M6 2h4l-.5 4 2.5 2.5H4L6.5 6zM8 8.5V14"/></svg></button>
+    </div>
+  </header>
+  <div id=main></div>
+</div>
+<script>
+(() => {
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ----- defaults (mirror of settings.rs `impl Default for Appearance`) -----
+const D = {
+  source: 'preset', preset: 'Midnight', custom: { bg: '#0a0b0f', panel: '#14161d', text: '#e4e5ee', accent: '#7c5cff', accent2: '#00d1b2' },
+  accent: null, accent2: null, wal_accent: 4, wal_accent2: -1,
+  background: 'solid', tint: 0.55, wall_blur: 60, wall_dim: 0.45, tabs_alpha: 0.72, toolbar_alpha: 0.85, popup_alpha: 0.94, page_alpha: 0.7,
+  tab_position: 'top', tab_style: 'pill', tab_indicator: 'bottom', tab_indicator_width: 2, tab_indicator_color: 'gradient',
+  tab_min_width: 120, tab_max_width: 220, tab_vertical_width: 240, tab_height: 30, tab_radius: 9, tab_gap: 2, tab_close: 'hover', tab_icons: true, tab_border: false,
+  url_position: 'top', url_style: 'filled', url_height: 32, url_radius: 10, url_max_width: 0, url_font_scale: 1.0,
+  show_back_forward: true, show_reload: true, show_shield: true, show_bookmark: true, show_downloads: true, progress: 'line', single_row: false,
+  radius: 12, font_scale: 1.0, newtab_wallpaper: true,
+};
+// Used only until `theme.info` answers (same list as settings.rs `presets()`).
+const PRESETS = [
+  ['Midnight', '#0a0b0f', '#14161d', '#e4e5ee', '#7c5cff', '#00d1b2'], ['Cinema', '#050506', '#101013', '#ebebee', '#f0a830', '#5fb3f0'],
+  ['Graphite', '#0e0e0e', '#1a1a1a', '#ececec', '#ff7a45', '#4cc9f0'], ['Nord', '#242933', '#2e3440', '#eceff4', '#88c0d0', '#b48ead'],
+  ['Forest', '#0b100e', '#141d18', '#e2ebe5', '#7bd389', '#f4a261'], ['Rose', '#120d10', '#1e161b', '#f1e6ec', '#ff5c8a', '#ffd166'],
+  ['Dusk', '#13111c', '#1c1928', '#e7e3f4', '#f2a65a', '#9d7cd8'], ['Ocean', '#07131a', '#0e1f28', '#dcecf2', '#3fc1c9', '#fc5185'],
+  ['Ember', '#140b08', '#21130e', '#f3e4dc', '#ff6b35', '#f7c548'], ['Daylight', '#dfe1e7', '#f7f7fa', '#1b1c22', '#5b4cff', '#e0457b'],
+  ['Paper', '#efe9df', '#faf6ef', '#2b2620', '#c0562b', '#2b7a78'],
+].map(([name, bg, panel, text, accent, accent2]) => ({ name, colors: { bg, panel, text, accent, accent2 } }));
+
+let A = JSON.parse(JSON.stringify(D)), S = {}, niri = false;
+let info = { presets: PRESETS, pywal: null, resolved: null };
+
+// ----- colour maths -----
+const rgb = (h) => {
+  h = String(h || '').trim();
+  const m = h.match(/^rgba?\(([^)]+)\)/);
+  if (m) return m[1].split(',').slice(0, 3).map((x) => Math.round(parseFloat(x)) || 0);
+  h = h.replace('#', '');
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+  const n = parseInt(h.slice(0, 6), 16);
+  return isNaN(n) ? [128, 128, 128] : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
+const hex = (c) => '#' + rgb(c).map((v) => v.toString(16).padStart(2, '0')).join('');
+const rgba = (c, a) => `rgba(${rgb(c).join(',')},${(+a).toFixed(3)})`;
+const mix = (a, b, t) => { const x = rgb(a), y = rgb(b); return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
+const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const on = (c) => (lum(c) > 0.32 ? '#000000' : '#ffffff');
+
+// The palette these settings produce: computed here for instant feedback; the browser's
+// resolved palette (theme.info) fills in what only it knows (Pywal panel, automatic accent 2).
+function palette() {
+  const R = info.resolved || {};
+  let p;
+  if (A.source === 'custom') p = { ...A.custom };
+  else if (A.source === 'pywal' && info.pywal) {
+    const c = info.pywal.colors || [];
+    const bg = info.pywal.bg || c[0] || '#111', fg = info.pywal.fg || c[7] || c[15] || '#eee';
+    const autoA2 = R.accent2 && S.appearance && S.appearance.source === 'pywal' && S.appearance.wal_accent2 < 0 ? R.accent2 : c[A.wal_accent === 5 ? 6 : 5] || '#888';
+    p = { bg, text: fg, panel: R.panel && S.appearance && S.appearance.source === 'pywal' ? R.panel : mix(bg, fg, 0.06),
+      accent: c[A.wal_accent] || c[4] || '#888', accent2: A.wal_accent2 >= 0 ? c[A.wal_accent2] : autoA2 };
+  } else {
+    const pr = info.presets.find((x) => x.name === A.preset) || info.presets[0];
+    p = { ...pr.colors };
+  }
+  if (A.accent) p.accent = A.accent;
+  if (A.accent2) p.accent2 = A.accent2;
+  for (const k in p) p[k] = hex(p[k]);
+  return p;
+}
+
+// ----- saving -----
+const st = $('#status');
+const status = (cls, text) => { st.className = 'status ' + cls; st.lastChild.textContent = text; };
+let saveTimer, saving = 0;
+function save(delay = 120) {
+  status('saving', 'Applying…');
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(push, delay);
+}
+async function push() {
+  const v = JSON.parse(JSON.stringify(A));
+  saving++;
+  try {
+    await K.call('settings.set', { key: 'appearance', value: v });
+    if (S) S.appearance = v;
+    status('ok', 'Applied');
+  } catch (e) { status('err', e.message || 'Couldn\'t save'); }
+  saving--;
+  refreshInfo();
+}
+let infoTimer;
+function refreshInfo() {
+  clearTimeout(infoTimer);
+  infoTimer = setTimeout(async () => {
+    try {
+      const d = await K.call('theme.info');
+      if (d && d.presets && d.presets.length) info.presets = d.presets;
+      info.pywal = d ? d.pywal : null;
+      info.resolved = d ? d.resolved : null;
+    } catch { /* older build: keep local values */ }
+    const a = document.activeElement;
+    if (!(a && (a.type === 'range' || a.type === 'color'))) render(); else preview();
+  }, 180);
+}
+// The theme changed under us (Pywal re-ran, another window): pick up the new palette.
+const baseTheme = window.__kTheme;
+window.__kTheme = (css) => { baseTheme && baseTheme(css); if (!saving) refreshInfo(); };
+
+// ----- icons -----
+const I = (d, fill) => `<svg viewBox="0 0 16 16" fill="${fill ? 'currentColor' : 'none'}" stroke="${fill ? 'none' : 'currentColor'}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICON = {
+  back: I('<path d="M10 3 5 8l5 5"/>'), fwd: I('<path d="m6 3 5 5-5 5"/>'), reload: I('<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5"/>'),
+  shield: I('<path d="M8 1.8 13 3.6v4c0 3.1-2.2 5.4-5 6.6-2.8-1.2-5-3.5-5-6.6v-4z"/>'), star: I('<path d="m8 2 1.8 3.8 4.1.5-3 2.8.8 4.1L8 11.2 4.3 13.2l.8-4.1-3-2.8 4.1-.5z"/>'),
+  down: I('<path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/>'), lock: I('<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>'),
+  x: I('<path d="m4 4 8 8M12 4l-8 8"/>'), plus: I('<path d="M8 3v10M3 8h10"/>'), menu: I('<path d="M3 4.5h10M3 8h10M3 11.5h10"/>'),
+  check: I('<path d="m3.5 8.5 3 3 6-7"/>'), palette: I('<path d="M8 1.8a6.2 6.2 0 1 0 0 12.4c1 0 1.3-.8.9-1.6-.5-.9 0-1.9 1-1.9h1.6c1.6 0 2.7-1.1 2.7-2.9C14.2 4.4 11.4 1.8 8 1.8z"/><circle cx="5" cy="7" r=".9" fill="currentColor"/><circle cx="7.5" cy="4.6" r=".9" fill="currentColor"/><circle cx="10.6" cy="5.6" r=".9" fill="currentColor"/>'),
+  layers: I('<path d="m8 2 6 3.2-6 3.2-6-3.2z"/><path d="m2 8.4 6 3.2 6-3.2"/><path d="m2 11.2 6 3.2 6-3.2" opacity=".5"/>'),
+  tabs: I('<path d="M1.8 13V5.5a1.5 1.5 0 0 1 1.5-1.5H6l1 2h5.7a1.5 1.5 0 0 1 1.5 1.5V13"/><path d="M1 13h14"/>'),
+  bar: I('<rect x="1.5" y="5" width="13" height="6" rx="3"/><path d="M4.5 8h4"/>'), sliders: I('<path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7"/><circle cx="10.5" cy="4.5" r="1.5"/><circle cx="5.5" cy="11.5" r="1.5"/>'),
+  sun: I('<circle cx="8" cy="8" r="3"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1"/>'),
+  image: I('<rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2"/><circle cx="5.5" cy="6.3" r="1.2"/><path d="m2.5 12 4-4 3 3 1.8-1.8 2.5 2.5"/>'),
+  glass: I('<rect x="2" y="2" width="12" height="12" rx="3" stroke-dasharray="2 2"/><path d="M5 11 11 5"/>'), solid: I('<rect x="2" y="2" width="12" height="12" rx="3" fill="currentColor" stroke="none"/>'),
+};
+
+// ----- controls -----
+const fmtPct = (v) => Math.round(v * 100) + '%';
+const fmtPx = (v) => v + ' px';
+const fmtX = (v) => Math.round(v * 100) + '%';
+function seg(k, opts, big) {
+  return `<div class="seg${big ? ' big' : ''}" role=radiogroup data-k=${k} aria-label="${esc(k)}">${opts.map(([v, label, icon]) => {
+    const sel = String(A[k]) === String(v);
+    return `<button type=button role=radio aria-checked=${sel} tabindex=${sel ? 0 : -1} data-v="${esc(v)}">${icon ? ICON[icon] : ''}${esc(label)}</button>`;
+  }).join('')}</div>`;
+}
+function tiles(k, opts, cls = '') {
+  return `<div class=tiles role=radiogroup data-k=${k}>${opts.map(([v, label, art]) => {
+    const sel = String(A[k]) === String(v);
+    return `<button type=button class="tile ${cls}" role=radio aria-checked=${sel} tabindex=${sel ? 0 : -1} data-v="${esc(v)}"><div class=art>${art}</div>${esc(label)}</button>`;
+  }).join('')}</div>`;
+}
+function slider(k, min, max, step, fmt, label) {
+  const v = A[k];
+  const p = ((v - min) / (max - min)) * 100;
+  return `<div class=sl><input type=range data-k=${k} min=${min} max=${max} step=${step} value=${v} style="--p:${p}%" aria-label="${esc(label || k)}" aria-valuetext="${esc(fmt(v))}"><output id=o-${k}>${fmt(v)}</output></div>`;
+}
+const FMT = {};
+const sl = (k, min, max, step, fmt) => { FMT[k] = fmt; return slider(k, min, max, step, fmt, LABELS[k]); };
+const toggle = (k, label) => `<button type=button class=tg role=switch aria-checked=${!!A[k]} data-toggle=${k} aria-label="${esc(label)}"></button>`;
+const LABELS = {};
+function row(title, desc, ctl, opt = {}) {
+  return `<div class="r${opt.col ? ' col' : ''}${opt.off ? ' off' : ''}"${opt.id ? ` id=${opt.id}` : ''}><div class=l><b>${title}</b>${desc ? `<div class=d>${desc}</div>` : ''}</div><div class=ctl>${ctl}</div></div>`;
+}
+const srow = (k, title, desc, min, max, step, fmt, opt) => { LABELS[k] = title; return row(title, desc, sl(k, min, max, step, fmt), opt); };
+
+// ----- tile artwork (small diagrams, drawn with the current palette) -----
+const ART = {
+  pos(side) {
+    const bar = { top: 'left:6px;right:6px;top:6px;height:9px', bottom: 'left:6px;right:6px;bottom:6px;height:9px', left: 'left:6px;top:6px;bottom:6px;width:20px', right: 'right:6px;top:6px;bottom:6px;width:20px' }[side];
+    const sel = { top: 'left:10px;top:8px;width:22px;height:5px', bottom: 'left:10px;bottom:8px;width:22px;height:5px', left: 'left:9px;top:10px;width:14px;height:6px', right: 'right:9px;top:10px;width:14px;height:6px' }[side];
+    return `<i style="${bar};background:var(--pnl);border-radius:4px;box-shadow:inset 0 0 0 1px var(--border)"></i><i style="${sel};background:var(--accent);border-radius:3px"></i>`;
+  },
+  style(s) {
+    const sel = { pill: 'border-radius:7px;background:var(--surface2)', underline: 'border-radius:0;background:transparent;box-shadow:inset 0 -2px var(--accent)', card: 'border-radius:7px 7px 0 0;background:var(--surface2);bottom:0;height:24px', flat: 'border-radius:0;background:var(--surface2)' }[s];
+    const tab = (x, on) => `<i style="left:${x}px;top:${s === 'card' ? 22 : 19}px;width:42px;height:${s === 'card' ? 24 : 22}px;${on ? sel : 'background:transparent'}"><i style="left:8px;top:9px;width:24px;height:4px;border-radius:2px;background:var(--fg);opacity:${on ? 0.8 : 0.3}"></i></i>`;
+    return `<i style="left:0;right:0;top:12px;height:${s === 'card' ? 34 : 36}px;background:var(--pnl)"></i>${s === 'card' ? '<i style="left:0;right:0;top:46px;bottom:0;background:var(--surface2)"></i>' : ''}${tab(8, true)}${tab(54, false)}`;
+  },
+  ind(side) {
+    const base = 'left:16px;right:16px;top:14px;bottom:14px;border-radius:5px;background:var(--surface2);overflow:hidden';
+    const w = 3;
+    const mark = { bottom: `left:0;right:0;bottom:0;height:${w}px`, top: `left:0;right:0;top:0;height:${w}px`, left: `left:0;top:0;bottom:0;width:${w}px`, right: `right:0;top:0;bottom:0;width:${w}px`, fill: 'inset:0;opacity:.35', none: 'display:none' }[side];
+    return `<i style="${base}"><i style="${mark};background:var(--grad2)"></i><i style="left:9px;top:7px;width:24px;height:4px;border-radius:2px;background:var(--fg);opacity:.75"></i></i>`;
+  },
+  url(s) {
+    const st = { filled: 'background:var(--surface2)', outline: 'box-shadow:inset 0 0 0 1.5px var(--muted)', minimal: '' }[s];
+    return `<i style="left:8px;right:8px;top:12px;height:22px;border-radius:11px;${st}"><i style="left:9px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--accent)"></i><i style="left:22px;top:9px;width:24px;height:4px;border-radius:2px;background:var(--fg);opacity:.6"></i></i>`;
+  },
+  upos(side) {
+    return `<i style="left:6px;right:6px;${side}:6px;height:10px;border-radius:5px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--border)"><i style="left:5px;top:3px;width:4px;height:4px;border-radius:50%;background:var(--accent)"></i></i><i style="left:12px;right:12px;${side === 'top' ? 'top:24px' : 'bottom:24px'};height:4px;border-radius:2px;background:var(--fg);opacity:.25"></i>`;
+  },
+  icol(c) {
+    const bg = { accent: 'var(--accent)', accent2: 'var(--a2)', gradient: 'var(--grad2)' }[c];
+    return `<i style="left:14px;right:14px;top:17px;height:12px;border-radius:6px;background:${bg}"></i>`;
+  },
+  close(c) {
+    const x = (show, op) => (show ? `<b style="position:absolute;right:5px;top:3px;font:700 9px/1 sans-serif;color:var(--fg);opacity:${op}">×</b>` : '');
+    const t = (y, sel, hov) => `<i style="left:8px;right:8px;top:${y}px;height:15px;border-radius:5px;background:${sel ? 'var(--surface2)' : hov ? 'var(--surface)' : 'transparent'}">${x(c === 'always' || (c === 'selected' && sel) || (c === 'hover' && hov), sel || hov ? 0.85 : 0.45)}${hov ? '<b style="position:absolute;left:20px;top:10px;width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-bottom:7px solid var(--fg);transform:rotate(-30deg)"></b>' : ''}</i>`;
+    return t(7, true, false) + t(26, false, true);
+  },
+  bg(m) {
+    if (m === 'solid') return '<i style="inset:8px;border-radius:6px;background:var(--pnl)"></i>';
+    if (m === 'wallpaper') return `<i style="inset:0;background:${wallCss() || 'linear-gradient(135deg,var(--accent),var(--a2))'};background-size:cover;filter:blur(3px);transform:scale(1.2)"></i><i style="inset:8px;border-radius:6px;background:var(--bg-solid);opacity:.45"></i>`;
+    return '<i style="inset:0" class=deskart></i><i style="inset:8px;border-radius:6px;background:var(--bg-solid);opacity:.35;box-shadow:inset 0 0 0 1px var(--border)"></i>';
+  },
+};
+const wallUrl = 'kestrel://appearance/wallpaper';
+const hasWall = () => !!(info.pywal && info.pywal.wallpaper);
+const wallCss = () => (hasWall() ? `url(${wallUrl}) center/cover` : '');
+
+// ----- sections -----
+function themeSection() {
+  const p = palette();
+  const src = seg('source', [['preset', 'Preset', 'palette'], ['pywal', 'Pywal', 'image'], ['custom', 'Custom', 'sliders']], true);
+  let body = '';
+  if (A.source === 'preset') {
+    body = `<div class=themes role=radiogroup aria-label="Theme preset">${info.presets.map((t) => {
+      const c = t.colors, sel = A.preset === t.name;
+      return `<button type=button class=tc role=radio aria-checked=${sel} tabindex=${sel ? 0 : -1} data-preset="${esc(t.name)}" style="--tbg:${c.bg};--tp:${c.panel};--tt:${c.text};--ta:${c.accent};--ta2:${c.accent2};--tb:${c.panel}">
+        <div class=mb><div class=mt><i class=on></i><i></i><i></i></div><div class=mu><b></b><i></i></div><div class=mc><i></i><i></i><span><b></b><b></b></span></div></div>
+        <div class=nm>${esc(t.name)}<span class=dots><i></i><i></i></span></div><span class=chk>${ICON.check}</span></button>`;
+    }).join('')}</div>`;
+  } else if (A.source === 'pywal') {
+    const w = info.pywal;
+    if (!w) {
+      body = `<div class=warn>${ICON.image}<span>Pywal colours weren't found. Run <code>wal -i &lt;image&gt;</code> and Kestrel picks them up live; until then the <b>${esc(A.preset)}</b> preset is used.</span></div>`;
+    } else {
+      const sw = (n, cur) => `<div class=sw role=radiogroup aria-label="${n === 1 ? 'Accent' : 'Accent 2'}">${(w.colors || []).map((c, i) => `<button type=button role=radio aria-checked=${cur === i} tabindex=${cur === i || (cur < 0 && i === 0) ? 0 : -1} data-wal=${n} data-i=${i} style="background:${c}" title="color${i} ${c}" aria-label="Colour ${i}"></button>`).join('')}</div>`;
+      body = row('Wallpaper', w.wallpaper ? 'Following <code>~/.cache/wal</code>. Re-run <code>wal</code> and every window recolours.' : 'Pywal colours are loaded, but its wallpaper file wasn\'t found, so the blurred-wallpaper background falls back to solid.',
+        `<div class=wallrow>${w.wallpaper ? `<div class=wthumb style="background-image:url(${wallUrl})"></div>` : ''}<div class=sw style="grid-template-columns:repeat(8,14px);gap:3px">${(w.colors || []).map((c) => `<span style="width:14px;height:14px;border-radius:4px;background:${c}"></span>`).join('')}</div></div>`) +
+        row('Accent', 'The main highlight: selected tab, links, buttons.', sw(1, A.accent ? -2 : A.wal_accent)) +
+        row('Accent 2', 'Secondary highlight. Auto derives one that contrasts with the accent.', `<button type=button class="auto" role=radio data-wal=2 data-i=-1 aria-checked=${A.wal_accent2 < 0 && !A.accent2}>Auto</button>${sw(2, A.accent2 ? -2 : A.wal_accent2)}`);
+    }
+  } else {
+    const f = [['bg', 'Background'], ['panel', 'Panels'], ['text', 'Text'], ['accent', 'Accent'], ['accent2', 'Accent 2']];
+    body = `<div class=cols>${f.map(([k, n]) => `<label class=cf><div class=chip style="background:${A.custom[k]}" id=chip-${k}></div><b>${n}</b><span id=hex-${k}>${esc(A.custom[k])}</span><input type=color data-c="custom.${k}" value="${hex(A.custom[k])}" aria-label="${n} colour"></label>`).join('')}</div>`;
+  }
+  const ov = (k, n) => `<label class=ovc title="Pick a colour to override the theme's ${n.toLowerCase()}"><i id=ovi-${k} style="background:${p[k]}"></i>${n}${A[k] ? '<em>custom</em>' : ''}<input type=color data-c=${k} value="${p[k]}" aria-label="${n} override"></label>${A[k] ? `<button type=button class=lnk data-reset=${k} title="Use the theme's own ${n.toLowerCase()}">Reset</button>` : ''}`;
+  return sec('s-theme', 'palette', 'Theme', 'Five colours make a theme: background, panels, text and two accents.',
+    row('Colours from', A.source === 'pywal' ? 'Your wallpaper\'s palette, generated by Pywal.' : A.source === 'custom' ? 'Your own five colours, seeded from the theme you had.' : 'Hand-tuned palettes.', src) + body +
+    (A.source === 'custom' ? '' : row('Accent overrides', 'Keep the theme but change its highlights.', `<div class=ov>${ov('accent', 'Accent')}${ov('accent2', 'Accent 2')}</div>`)));
+}
+
+function bgSection() {
+  const m = A.background;
+  let extra = '';
+  if (m === 'wallpaper') {
+    extra = `<div class=grp>${hasWall() ? '' : `<div class=warn>${ICON.image}<span>No Pywal wallpaper found, so this shows as solid until <code>wal -i &lt;image&gt;</code> sets one.</span></div>`}` +
+      srow('wall_blur', 'Wallpaper blur', '', 0, 100, 1, (v) => v) +
+      srow('wall_dim', 'Dim', 'Tints the wallpaper toward the theme background so text stays readable.', 0, 1, 0.01, fmtPct) + '</div>';
+  } else if (m === 'see-through') {
+    let nb = '';
+    if (niri) {
+      LABELS.__blurstr = 'Blur strength';
+      nb = row('Compositor blur', 'niri blurs whatever is behind the window. Kestrel writes <code>~/.config/niri/kestrel.kdl</code> and checks it with <code>niri validate</code>.<div class=note id=blurnote></div>',
+        `<div class=seg role=radiogroup data-blur=1>${[['off', 'Off'], ['windows', 'Windows behind'], ['wallpaper', 'Wallpaper only']].map(([v, n]) => `<button type=button role=radio aria-checked=${S.blur === v} tabindex=${S.blur === v ? 0 : -1} data-v=${v}>${n}</button>`).join('')}</div>`) +
+        (S.blur && S.blur !== 'off' ? row('Blur strength', '', `<div class=sl><input type=range id=blurstr min=1 max=5 step=1 value=${S.blur_strength || 3} style="--p:${((S.blur_strength || 3) - 1) * 25}%" aria-label="Blur strength"><output id=o-blurstr>${S.blur_strength || 3}</output></div>`) : '');
+    } else {
+      nb = `<div class=warn>${ICON.glass}<span>Blur behind the window needs the compositor. On niri Kestrel sets it up itself; elsewhere add a blur rule for the app id <code>kestrel</code>.</span></div>`;
+    }
+    extra = `<div class=grp>` + srow('tint', 'Tint', 'How much of the theme background covers the desktop.', 0, 1, 0.01, fmtPct) + nb + '</div>';
+  }
+  return sec('s-bg', 'layers', 'Background & transparency', 'What sits behind tabs, toolbar and Kestrel\'s own pages.',
+    `<div class="r col"><div class=l><b>Window background</b></div><div class=ctl style="justify-content:flex-start">${tiles('background', [['solid', 'Solid', ART.bg('solid')], ['wallpaper', 'Blurred wallpaper', ART.bg('wallpaper')], ['see-through', 'See-through', ART.bg('see')]])}</div></div>` + extra +
+    `<div class=sub-h>Opacity over the background</div>` +
+    srow('tabs_alpha', 'Tab panel', '', 0, 1, 0.01, fmtPct) +
+    srow('toolbar_alpha', 'Toolbar', '', 0, 1, 0.01, fmtPct) +
+    srow('popup_alpha', 'Popups & command palette', '', 0.5, 1, 0.01, fmtPct) +
+    srow('page_alpha', 'Cards on Kestrel pages', 'New tab, settings, history… In solid mode cards are always opaque.', 0, 1, 0.01, fmtPct) +
+    row('Wallpaper on the new tab page', 'Show the blurred Pywal wallpaper behind the clock and top sites.', toggle('newtab_wallpaper', 'Wallpaper on the new tab page')));
+}
+
+function tabsSection() {
+  const vert = A.tab_position === 'left' || A.tab_position === 'right';
+  return sec('s-tabs', 'tabs', 'Tabs', 'Where they sit, how the selected one stands out.',
+    `<div class="r col"><div class=l><b>Position</b></div><div class=ctl style="justify-content:flex-start">${tiles('tab_position', [['top', 'Top', ART.pos('top')], ['bottom', 'Bottom', ART.pos('bottom')], ['left', 'Left', ART.pos('left')], ['right', 'Right', ART.pos('right')]])}</div></div>` +
+    `<div class="r col"><div class=l><b>Style</b></div><div class=ctl style="justify-content:flex-start">${tiles('tab_style', [['pill', 'Pill', ART.style('pill')], ['underline', 'Underline', ART.style('underline')], ['card', 'Card', ART.style('card')], ['flat', 'Flat', ART.style('flat')]])}</div></div>` +
+    `<div class="r col"><div class=l><b>Selected-tab marker</b><div class=d>Which edge carries the accent line, or fill the whole tab with a soft wash.</div></div><div class=ctl style="justify-content:flex-start">${tiles('tab_indicator', [['bottom', 'Bottom', ART.ind('bottom')], ['top', 'Top', ART.ind('top')], ['left', 'Left', ART.ind('left')], ['right', 'Right', ART.ind('right')], ['fill', 'Fill', ART.ind('fill')], ['none', 'None', ART.ind('none')]], 'sm')}</div></div>` +
+    (A.tab_indicator !== 'none' ? `<div class=grp>` +
+      row('Marker colour', '', tiles('tab_indicator_color', [['accent', 'Accent', ART.icol('accent')], ['accent2', 'Accent 2', ART.icol('accent2')], ['gradient', 'Gradient', ART.icol('gradient')]], 'sm')) +
+      (A.tab_indicator !== 'fill' ? srow('tab_indicator_width', 'Marker thickness', '', 1, 8, 1, fmtPx) : '') + '</div>' : '') +
+    row('Close button', '', tiles('tab_close', [['always', 'Always', ART.close('always')], ['hover', 'On hover', ART.close('hover')], ['selected', 'Selected', ART.close('selected')], ['never', 'Never', ART.close('never')]], 'sm')) +
+    `<div class=sub-h>Size & spacing</div>` +
+    (vert ? srow('tab_vertical_width', 'Sidebar width', 'Below about 90 px only icons show.', 48, 600, 2, fmtPx)
+      : srow('tab_min_width', 'Minimum width', 'Tabs shrink to this before scrolling.', 24, 600, 2, fmtPx) + srow('tab_max_width', 'Maximum width', '', 24, 800, 2, fmtPx)) +
+    srow('tab_height', 'Height', '', 18, 80, 1, fmtPx) +
+    srow('tab_radius', 'Corner radius', A.tab_style === 'flat' || A.tab_style === 'underline' ? 'The ' + A.tab_style + ' style has square tabs.' : '', 0, 40, 1, fmtPx, { off: A.tab_style === 'flat' || A.tab_style === 'underline' }) +
+    srow('tab_gap', 'Gap between tabs', '', 0, 24, 1, fmtPx) +
+    row('Site icons', '', toggle('tab_icons', 'Site icons')) +
+    row('Separator line', 'A hairline between the tabs and the page.', toggle('tab_border', 'Separator line')));
+}
+
+function barSection() {
+  const btn = (k, n, icon) => `<button type=button class=chipt role=switch aria-checked=${!!A[k]} data-toggle=${k}>${ICON[icon]}${n}</button>`;
+  const canSingle = A.tab_position === 'top';
+  return sec('s-bar', 'bar', 'Address bar & toolbar', 'The bar you type in and the buttons around it.',
+    row('Position', '', tiles('url_position', [['top', 'Top', ART.upos('top')], ['bottom', 'Bottom', ART.upos('bottom')]], 'sm')) +
+    row('Style', '', tiles('url_style', [['filled', 'Filled', ART.url('filled')], ['outline', 'Outline', ART.url('outline')], ['minimal', 'Minimal', ART.url('minimal')]], 'sm')) +
+    row('Tabs beside the address bar', canSingle ? 'One compact row: address bar on the left, tabs to its right.' : 'Only with tabs on top.', toggle('single_row', 'Tabs beside the address bar'), { off: !canSingle }) +
+    srow('url_height', 'Height', '', 20, 64, 1, fmtPx) +
+    srow('url_radius', 'Corner radius', '', 0, 32, 1, fmtPx) +
+    srow('url_max_width', 'Maximum width', 'Fill stretches across the toolbar; a width keeps it centred.', 0, 1600, 20, (v) => (v ? v + ' px' : 'Fill')) +
+    srow('url_font_scale', 'Text size', '', 0.7, 1.6, 0.05, fmtX) +
+    row('Buttons', '', `<div class=chips>${btn('show_back_forward', 'Back & forward', 'back')}${btn('show_reload', 'Reload', 'reload')}${btn('show_shield', 'Shield', 'shield')}${btn('show_bookmark', 'Bookmark', 'star')}${btn('show_downloads', 'Downloads', 'down')}</div>`) +
+    row('Loading bar', 'A thin accent line while pages load.', seg('progress', [['line', 'Line'], ['none', 'None']])));
+}
+
+function genSection() {
+  return sec('s-gen', 'sun', 'General', '',
+    srow('radius', 'Corner radius', 'Popups, menus, cards and Kestrel\'s pages.', 0, 32, 1, fmtPx) +
+    srow('font_scale', 'Interface text size', 'Tabs, toolbar, popups and Kestrel\'s pages (not websites; use zoom for those).', 0.7, 1.6, 0.05, fmtX) +
+    `<div class=r><div class=l><b>Reset appearance</b><div class=d>Back to the Midnight preset and the default layout. Blur behind the window is left as it is.</div></div><div class=ctl><button type=button id=resetall class=danger>Reset everything</button></div></div>`);
+}
+
+const sec = (id, icon, title, sub, body) => `<section class=sec id=${id}><div class=sech><div class=bad>${ICON[icon]}</div><div><h2>${title}</h2>${sub ? `<div class=sub>${sub}</div>` : ''}</div></div><div class=box>${body}</div></section>`;
+
+// ----- live preview -----
+const TABS = [['Kestrel', 'K', 0], ['Appearance · Kestrel', 'A', 1], ['Kestrel (bird) - Wikipedia', 'W', 2], ['niri: scrollable tiling', 'n', 3]];
+function preview() {
+  const p = palette(), a = A;
+  const light = lum(p.bg) > 0.4;
+  const vert = a.tab_position === 'left' || a.tab_position === 'right';
+  const surface = mix(p.panel, p.text, light ? 0.05 : 0.06), surface2 = mix(p.panel, p.text, light ? 0.1 : 0.12);
+  const mode = a.background === 'wallpaper' && !hasWall() ? 'solid' : a.background;
+  const ic = a.tab_indicator_color === 'accent' ? [p.accent, p.accent] : a.tab_indicator_color === 'accent2' ? [p.accent2, p.accent2] : [p.accent, p.accent2];
+  const iw = a.tab_indicator_width;
+  let indimg = 'none', indsize = '100% 100%', indpos = 'center';
+  if (a.tab_indicator === 'fill') indimg = `linear-gradient(90deg,${rgba(ic[0], 0.28)},${rgba(ic[1], 0.28)})`;
+  else if (a.tab_indicator !== 'none') {
+    const side = a.tab_indicator;
+    const v = side === 'left' || side === 'right';
+    indimg = `linear-gradient(${v ? 'to bottom' : 'to right'},${ic[0]},${ic[1]})`;
+    indsize = v ? `${iw}px 100%` : `100% ${iw}px`;
+    indpos = { top: 'center top', left: 'left center', right: 'right center' }[side] || 'center bottom';
+  }
+  const tr = a.tab_radius;
+  const trad = a.tab_style === 'flat' || a.tab_style === 'underline' ? '0' : a.tab_style === 'card' ? ({ bottom: `0 0 ${tr}px ${tr}px`, left: `${tr}px 0 0 ${tr}px`, right: `0 ${tr}px ${tr}px 0` }[a.tab_position] || `${tr}px ${tr}px 0 0`) : tr + 'px';
+  const selbg = a.tab_style === 'underline' ? 'transparent' : a.tab_style === 'card' ? mix(p.panel, p.text, light ? 0 : 0.04) : surface2;
+  const fs = a.font_scale;
+  const vars = {
+    '--pt': p.text, '--pmuted': mix(p.text, p.bg, 0.42), '--pacc': p.accent, '--pacc2': p.accent2, '--pacc-soft': rgba(p.accent, 0.16), '--pacc2-soft': rgba(p.accent2, 0.16),
+    '--pborder': rgba(p.text, light ? 0.13 : 0.1), '--phover': rgba(p.text, light ? 0.07 : 0.08),
+    '--tabsbg': rgba(p.panel, a.tabs_alpha), '--toolbg': rgba(p.panel, a.toolbar_alpha),
+    '--pcard': rgba(mix(p.panel, p.text, light ? 0 : 0.03), mode === 'solid' ? 1 : a.page_alpha),
+    '--th': a.tab_height + 'px', '--tmin': Math.min(a.tab_min_width, a.tab_max_width) + 'px', '--tmax': a.tab_max_width + 'px', '--tvw': a.tab_vertical_width + 'px', '--tgap': a.tab_gap + 'px', '--trad': trad, '--selbg': selbg,
+    '--indimg': indimg, '--indsize': indsize, '--indpos': indpos,
+    '--uh': a.url_height + 'px', '--uw1': (a.url_max_width || 420) + 'px', '--ur': a.url_radius + 'px', '--umax': a.url_max_width ? a.url_max_width + 'px' : 'none', '--ufs': (13 * a.url_font_scale * fs).toFixed(1) + 'px',
+    '--urlbg': a.url_style === 'filled' ? rgba(surface, Math.min(1, a.toolbar_alpha + 0.15)) : 'transparent', '--urlbd': a.url_style === 'outline' ? rgba(p.text, light ? 0.13 : 0.1) : 'transparent',
+    '--wr': Math.max(8, a.radius) + 'px', '--wr2': a.radius + 'px', '--prs': Math.max(3, Math.round(a.radius * 0.65)) + 'px', '--pfs': (13 * fs).toFixed(1) + 'px',
+  };
+  if (a.url_style === 'outline') vars['--urlbd'] = rgba(p.text, 0.2);
+  // background layers
+  let wbg = `<div class=wbg style="background:${p.bg}"></div>`;
+  if (mode === 'wallpaper') wbg = `<div class="wbg wall" style="background-image:url(${wallUrl});filter:blur(${(a.wall_blur * 0.32).toFixed(1)}px)"></div><div class=wdim style="background:${rgba(p.bg, a.wall_dim)}"></div>`;
+  else if (mode === 'see-through') wbg = `<div class=wbg style="background:${rgba(p.bg, a.tint)};${niri && S.blur && S.blur !== 'off' ? `-webkit-backdrop-filter:blur(${4 + (S.blur_strength || 3) * 3}px);backdrop-filter:blur(${4 + (S.blur_strength || 3) * 3}px)` : ''}"></div>`;
+
+  const iconly = vert && a.tab_vertical_width < 90;
+  const tab = ([t, l, i]) => {
+    const cls = ['t', i === 1 ? 'sel' : '', i === 2 ? 'hov' : '', i === 1 && a.tab_indicator !== 'none' ? 'ind' : ''].join(' ');
+    const col = [p.accent, p.accent2, '#6b7280', '#3b82f6'][i];
+    return `<div class="${cls}"><span class=fi style="background:${col};color:${on(col)}">${l}</span><span>${esc(t)}</span><span class=x>${ICON.x}</span></div>`;
+  };
+  const single = a.single_row && a.tab_position === 'top';
+  const bside = { top: 'b-bottom', bottom: 'b-top', left: 'b-right', right: 'b-left' }[a.tab_position];
+  const tabsCls = `tb ${vert ? 'vert' : ''} ${a.tab_border && !single ? bside : ''} cl-${a.tab_close} ${a.tab_icons ? '' : 'noicons'} ${iconly ? 'iconly' : ''} ${single ? 'inrow' : ''}`;
+  const tabsHtml = `<div class="${tabsCls}">${TABS.map(tab).join('')}${iconly ? '' : `<span class=newt>${ICON.plus}</span>`}</div>`;
+  const b = (k, icon, dim) => (a[k] ? `<span class="ib${dim ? ' dim' : ''}">${ICON[icon]}</span>` : '');
+  const prog = a.progress === 'line' ? `<div class="prog ${a.url_position === 'bottom' ? 'at-t' : 'at-b'}"></div>` : '';
+  const toolbar = `<div class="tl${single ? ' single' : ''}">${a.show_back_forward ? b('show_back_forward', 'back') + `<span class="ib dim">${ICON.fwd}</span>` : ''}${b('show_reload', 'reload')}
+    <div class=url>${ICON.lock}<span>en.wikipedia.org<span class=h>/wiki/Kestrel</span></span></div>${b('show_shield', 'shield')}${b('show_bookmark', 'star')}${b('show_downloads', 'down')}<span class=ib>${ICON.menu}</span>${prog}</div>`;
+  const page = `<div class=pg><div class=ck>9:41</div><div class=sr>Search or enter address</div><div class=sites>${'KWGYRN'.split('').map((c) => `<div class=site><b>${c}</b><i></i></div>`).join('')}</div></div>`;
+  // Same structure as the GTK window: the chrome (toolbar + loading bar) sits above or below
+  // the notebook; the notebook carries the tabs on any side. Single row: the chrome becomes the
+  // start of the tab row.
+  let nb;
+  if (single) nb = `<div class=main><div class=srow style="display:flex;align-items:center;background:var(--tabsbg);${a.tab_border ? `box-shadow:inset 0 -1px ${vars['--pborder']}` : ''}">${toolbar}${tabsHtml}</div>${page}</div>`;
+  else if (vert) nb = `<div class=nbr style="display:flex;flex:1;min-height:0">${a.tab_position === 'left' ? tabsHtml + `<div class=main>${page}</div>` : `<div class=main>${page}</div>` + tabsHtml}</div>`;
+  else nb = `<div class=main>${a.tab_position === 'bottom' ? page + tabsHtml : tabsHtml + page}</div>`;
+  const inner = `<div class="w col">${wbg}${single ? nb : a.url_position === 'bottom' ? nb + toolbar : toolbar + nb}</div>`;
+  const sc = $('#scaler');
+  sc.innerHTML = inner;
+  const w = sc.firstChild;
+  for (const k in vars) w.style.setProperty(k, vars[k]);
+  // The sticky header stays as see-through as the page under it, but readable.
+  document.documentElement.style.setProperty('--hdbg', mode === 'solid' ? rgba(p.bg, 0.95) : rgba(p.bg, Math.max(0.94, mode === 'see-through' ? a.tint : a.wall_dim + 0.3)));
+  // desktop behind the window
+  const desk = $('#desk');
+  if (mode === 'see-through' || mode === 'wallpaper' || a.background === 'see-through') {
+    desk.className = 'desk';
+    desk.style.background = hasWall() ? `url(${wallUrl}) center/cover` : `radial-gradient(circle at 20% 30%, ${p.accent} 0, transparent 45%), radial-gradient(circle at 80% 70%, ${p.accent2} 0, transparent 50%), linear-gradient(135deg, #1d2338, #3a2140)`;
+    desk.innerHTML = '<div class=dwin></div>';
+  } else {
+    desk.className = 'desk checker';
+    desk.style.background = '';
+    desk.innerHTML = `<div class=blob style="left:-5%;top:-30%;width:40%;height:120%;background:${rgba(p.accent, 0.35)}"></div><div class=blob style="right:-5%;bottom:-40%;width:40%;height:120%;background:${rgba(p.accent2, 0.3)}"></div>`;
+  }
+  layout();
+}
+function layout() {
+  const stage = $('#stage'), sc = $('#scaler');
+  const W = 1240, H = 330, pad = 16;
+  const k = Math.min(0.62, (stage.clientWidth - pad * 2) / W);
+  stage.style.height = Math.round(H * k + pad * 2) + 'px';
+  sc.style.transform = `translate(-50%,-50%) scale(${k})`;
+  document.documentElement.style.setProperty('--hdh', ($('#hd').offsetHeight + 8) + 'px');
+}
+window.addEventListener('resize', layout);
+
+// ----- render & events -----
+function render() {
+  const f = document.activeElement;
+  const fr = f && f.getBoundingClientRect();
+  const inView = fr && fr.bottom > 0 && fr.top < innerHeight;
+  const key = f && inView && f.closest('#main') ? [f.dataset.k || f.closest('[data-k]')?.dataset.k, f.dataset.v, f.dataset.toggle, f.dataset.preset, f.dataset.wal, f.dataset.i, f.dataset.c, f.dataset.reset, f.id] : null;
+  const y = scrollY;
+  $('#main').innerHTML = themeSection() + bgSection() + tabsSection() + barSection() + genSection();
+  if (key) {
+    const sel = key[1] != null && key[0] ? `[data-k="${key[0]}"] [data-v="${CSS.escape(key[1])}"]` : key[2] ? `[data-toggle="${key[2]}"]` : key[3] ? `[data-preset="${CSS.escape(key[3])}"]` : key[4] ? `[data-wal="${key[4]}"][data-i="${key[5]}"]` : key[6] ? `[data-c="${key[6]}"]` : key[8] ? '#' + key[8] : key[0] ? `[data-k="${key[0]}"]` : null;
+    const el = sel && $('#main').querySelector(sel);
+    if (el) el.focus({ preventScroll: true });
+    else if (key[0]) { const g = $('#main').querySelector(`[data-k="${key[0]}"] [aria-checked=true]`); g && g.focus({ preventScroll: true }); }
+  }
+  if (scrollY !== y) scrollTo(0, y);
+  preview();
+}
+const change = (delay) => { save(delay); render(); };
+
+const main = $('#main');
+main.addEventListener('click', (e) => {
+  const t = e.target.closest('button,[data-v]');
+  if (!t) return;
+  const grp = t.closest('[data-k]');
+  if (t.dataset.preset) { A.source = 'preset'; A.preset = t.dataset.preset; return change(0); }
+  if (t.dataset.wal) {
+    const i = +t.dataset.i;
+    if (t.dataset.wal === '1') { A.wal_accent = i; A.accent = null; } else { A.wal_accent2 = i; A.accent2 = null; }
+    return change(0);
+  }
+  if (t.dataset.reset) { A[t.dataset.reset] = null; return change(0); }
+  if (t.dataset.toggle) { A[t.dataset.toggle] = !A[t.dataset.toggle]; return change(0); }
+  if (t.closest('[data-blur]') && t.dataset.v) return setBlur(t.dataset.v);
+  if (t.id === 'resetall') {
+    if (!t.classList.contains('armed')) {
+      t.classList.add('armed'); t.textContent = 'Click again to reset';
+      clearTimeout(t._h); t._h = setTimeout(() => { t.classList.remove('armed'); t.textContent = 'Reset everything'; }, 3500);
+      return;
+    }
+    A = JSON.parse(JSON.stringify(D));
+    K.toast && K.toast('Appearance reset');
+    return change(0);
+  }
+  if (grp && t.dataset.v != null && t.getAttribute('role') === 'radio') {
+    const k = grp.dataset.k, v = t.dataset.v;
+    if (A[k] === v) return;
+    if (k === 'source' && v === 'custom' && A.source !== 'custom') {
+      // Start from what's on screen, so Custom is a tweak rather than a blank slate.
+      const p = palette();
+      A.custom = { bg: p.bg, panel: p.panel, text: p.text, accent: p.accent, accent2: p.accent2 };
+      A.accent = null; A.accent2 = null;
+    }
+    A[k] = v;
+    return change(0);
+  }
+});
+main.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.type === 'range' && t.dataset.k) {
+    const k = t.dataset.k;
+    let v = +t.value;
+    if (k === 'url_max_width' && v > 0 && v < 320) v = 0;
+    A[k] = v;
+    if (k === 'tab_min_width' && A.tab_max_width < v) { A.tab_max_width = v; syncRange('tab_max_width'); }
+    if (k === 'tab_max_width' && A.tab_min_width > v) { A.tab_min_width = v; syncRange('tab_min_width'); }
+    syncRange(k, true);
+    save();
+    preview();
+  } else if (t.id === 'blurstr') {
+    const o = $('#o-blurstr'); o.textContent = t.value; t.style.setProperty('--p', (t.value - 1) * 25 + '%');
+    S.blur_strength = +t.value; preview(); setBlurSoon();
+  } else if (t.type === 'color' && t.dataset.c) {
+    setColor(t.dataset.c, t.value);
+  }
+});
+main.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.type === 'color' && t.dataset.c) { setColor(t.dataset.c, t.value); render(); }
+  if (t.type === 'range' && t.dataset.k) render(); // dependent rows (e.g. sidebar width → icon-only)
+});
+function syncRange(k, fromInput) {
+  const el = main.querySelector(`input[data-k="${k}"]`), o = $('#o-' + k);
+  if (!el) return;
+  if (!fromInput) el.value = A[k];
+  el.style.setProperty('--p', ((A[k] - el.min) / (el.max - el.min)) * 100 + '%');
+  const txt = (FMT[k] || String)(A[k]);
+  if (o) o.textContent = txt;
+  el.setAttribute('aria-valuetext', txt);
+}
+function setColor(path, v) {
+  if (path.startsWith('custom.')) {
+    const k = path.slice(7);
+    A.custom[k] = v;
+    const c = $('#chip-' + k), h = $('#hex-' + k);
+    if (c) c.style.background = v;
+    if (h) h.textContent = v;
+  } else {
+    A[path] = v;
+    const i = $('#ovi-' + path);
+    if (i) i.style.background = v;
+  }
+  save();
+  preview();
+}
+// Keyboard: arrows move within a radio group, Home/End jump; Space/Enter activate buttons natively.
+main.addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (t.getAttribute('role') !== 'radio') return;
+  const grp = t.closest('[role=radiogroup]');
+  if (!grp) return;
+  const items = [...grp.querySelectorAll('[role=radio]')];
+  let i = items.indexOf(t);
+  const cols = grp.classList.contains('themes') ? Math.max(1, Math.round(grp.clientWidth / (items[0].offsetWidth + 12))) : 1;
+  const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key];
+  if (e.key === 'Home') i = 0; else if (e.key === 'End') i = items.length - 1;
+  else if (step) i = Math.max(0, Math.min(items.length - 1, i + step));
+  else return;
+  e.preventDefault();
+  items[i].focus();
+  items[i].click();
+});
+
+// niri blur (only offered on niri)
+let blurT;
+async function setBlur(mode) {
+  S.blur = mode;
+  render();
+  try {
+    const note = await K.call('blur.set', { mode, strength: S.blur_strength || 3 });
+    const n = $('#blurnote'); if (n) n.textContent = note || 'Applied.';
+  } catch (err) { const n = $('#blurnote'); if (n) n.textContent = err.message; }
+}
+const setBlurSoon = () => { clearTimeout(blurT); blurT = setTimeout(() => setBlur(S.blur), 300); };
+
+// header: pin toggle + section highlight
+$('#pin').addEventListener('click', (e) => {
+  const b = e.currentTarget, pinned = b.getAttribute('aria-pressed') !== 'true';
+  b.setAttribute('aria-pressed', pinned);
+  $('#hd').classList.toggle('unpinned', !pinned);
+  try { localStorage.setItem('kestrel-appearance-pin', pinned ? '1' : '0'); } catch {}
+});
+try { if (localStorage.getItem('kestrel-appearance-pin') === '0') $('#pin').click(); } catch {}
+$('#jump').addEventListener('click', (e) => {
+  const a = e.target.closest('a'); if (!a) return;
+  e.preventDefault();
+  const s = document.querySelector(a.getAttribute('href'));
+  if (s) window.scrollTo({ top: s.getBoundingClientRect().top + scrollY - ($('#hd').classList.contains('unpinned') ? 16 : $('#hd').offsetHeight + 4), behavior: 'smooth' });
+});
+const spy = () => {
+  $('#hd').classList.toggle('stuck', $('#hd').getBoundingClientRect().top <= 0 && scrollY > 60);
+  const off = $('#hd').offsetHeight + 40;
+  let cur = null;
+  document.querySelectorAll('.sec').forEach((s) => { if (s.getBoundingClientRect().top < off) cur = s.id; });
+  if (!cur) cur = "s-theme";
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) cur = 's-gen';
+  document.querySelectorAll('#jump a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === '#' + cur));
+};
+addEventListener('scroll', spy, { passive: true });
+
+// ----- load -----
+render();
+Promise.all([K.call('settings.get'), K.call('theme.info').catch(() => null)]).then(([d, ti]) => {
+  S = d.settings || {};
+  niri = !!d.niri;
+  if (S.appearance) A = Object.assign(JSON.parse(JSON.stringify(D)), JSON.parse(JSON.stringify(S.appearance)));
+  if (!A.custom) A.custom = { ...D.custom };
+  if (ti) {
+    if (ti.presets && ti.presets.length) info.presets = ti.presets;
+    info.pywal = ti.pywal; info.resolved = ti.resolved;
+  }
+  render();
+  spy();
+  if (location.hash) { const el = document.querySelector(location.hash); el && el.scrollIntoView(); }
+}).catch((e) => status('err', e.message));
+})();
+</script>
