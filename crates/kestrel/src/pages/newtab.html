@@ -1,13 +1,13 @@
 <style>
 body.page-newtab{display:flex;flex-direction:column;align-items:center;overflow:hidden}
-#bg{position:fixed;inset:-40px;background-size:cover;background-position:center;filter:blur(28px) saturate(1.15) brightness(.7);transform:scale(1.04);opacity:0;transition:opacity .5s;z-index:-1}
+#bg{position:fixed;inset:-40px;background-size:cover;background-position:center;filter:blur(18px) saturate(1.15) brightness(.7);opacity:0;transition:opacity .5s;z-index:-1}
 #bg.on{opacity:1}
 .hero{margin-top:17vh;text-align:center;width:min(640px,90vw)}
 .clock{font-size:78px;font-weight:250;letter-spacing:-.03em;line-height:1;text-shadow:0 2px 24px rgba(0,0,0,.25)}
 .date{color:var(--muted);margin:10px 0 28px;font-size:15px}
 .search{background:var(--surface);backdrop-filter:blur(18px);font-size:16px;padding:14px 20px;border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.18)}
-.tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-top:38px;width:min(760px,92vw)}
-.tile{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 6px;border-radius:14px;color:var(--fg);text-decoration:none!important;background:var(--surface);backdrop-filter:blur(18px);border:1px solid transparent;transition:transform .12s,border-color .12s}
+.tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-top:38px;width:min(760px,92vw)}
+.tile{min-width:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 6px;border-radius:14px;color:var(--fg);text-decoration:none!important;background:var(--surface);backdrop-filter:blur(18px);border:1px solid transparent;transition:transform .12s,border-color .12s}
 .tile:hover{border-color:var(--accent);transform:translateY(-2px)}
 .tile .ico{width:40px;height:40px;font-size:18px;border-radius:12px}
 .tile span{font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
@@ -35,6 +35,6 @@ K.$('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target
 K.call('newtab').then((d) => {
   if (d.wallpaper) { const bg = K.$('#bg'); const img = new Image(); img.onload = () => { bg.style.backgroundImage = 'url(kestrel://newtab/wallpaper)'; bg.classList.add('on'); }; img.src = 'kestrel://newtab/wallpaper'; }
   if (d.private) K.$('#priv').hidden = false;
-  K.$('#tiles').innerHTML = d.top.slice(0, 12).map((s) => `<a class=tile href="#" data-url="${K.esc(s.url)}" title="${K.esc(s.title || s.url)}">${K.icon(s.url)}<span>${K.esc(s.title || K.host(s.url))}</span></a>`).join('');
+  const seen = new Set(); K.$('#tiles').innerHTML = d.top.filter((s) => { const k = s.title || s.url; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 12).map((s) => `<a class=tile href="#" data-url="${K.esc(s.url)}" title="${K.esc(s.title || s.url)}">${K.icon(s.url)}<span>${K.esc(s.title || K.host(s.url))}</span></a>`).join('');
 });
 </script>

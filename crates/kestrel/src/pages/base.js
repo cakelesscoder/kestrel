@@ -22,8 +22,11 @@
     esc: (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
     host: (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } },
     icon: (u, title) => {
-      const h = K.host(u) || title || '?';
-      return `<div class=ico>${K.esc((h.replace(/^(m|mobile|app)\./, '')[0] || '?'))}</div>`;
+      const parts = (K.host(u) || title || '?').split('.');
+      const name = parts.length > 2 ? parts[parts.length - (parts[parts.length - 2].length <= 3 && parts[parts.length - 1].length === 2 ? 3 : 2)] : parts[0];
+      const letter = K.esc((name || '?')[0]);
+      if (!/^https?:/.test(u)) return `<div class=ico>${letter}</div>`;
+      return `<div class=ico><img src="kestrel://favicon?u=${encodeURIComponent(u)}" onload="this.parentNode.classList.add('img')" onerror="this.remove()"><span>${letter}</span></div>`;
     },
     ago(ts) {
       const d = Date.now() / 1000 - ts;

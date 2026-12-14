@@ -13,7 +13,8 @@ h2{font-size:15px;font-weight:650;margin:28px 0 10px;color:var(--muted);text-tra
 .row .grow{flex:1;min-width:0}
 .row .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .u{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:12.5px}
-.ico{width:28px;height:28px;border-radius:8px;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none;text-transform:uppercase}
+.ico img{width:60%;height:60%;object-fit:contain}.ico.img span{display:none}.ico:not(.img) img{position:absolute;opacity:0}.ico.img{background:var(--surface2)}
+.ico{position:relative;width:28px;height:28px;border-radius:8px;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none;text-transform:uppercase}
 button,.btn{font:inherit;background:var(--surface2);color:var(--fg);border:1px solid var(--border);border-radius:9px;padding:6px 13px;cursor:pointer}
 button:hover{border-color:var(--accent)}
 button.primary{background:var(--accent);color:var(--on-accent);border-color:transparent}

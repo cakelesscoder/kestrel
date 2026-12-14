@@ -54,6 +54,8 @@ pub struct Tab {
     pub reader_pending: Cell<bool>,
     pub blocker_off: Cell<bool>,
     pub gpu_offered: Cell<bool>,
+    /// Shares its web process with an opener or popup (window.open).
+    pub related: Cell<bool>,
 }
 
 pub type Action = (String, bool, Box<dyn Fn()>);
@@ -142,6 +144,7 @@ impl Tab {
             reader_pending: Cell::new(false),
             blocker_off: Cell::new(false),
             gpu_offered: Cell::new(false),
+            related: Cell::new(false),
         });
         tab.set_tab_layout(&settings::get().tab_position);
 
@@ -275,7 +278,11 @@ impl Tab {
         *self.discarded.borrow_mut() = Some(d);
         *self.view.borrow_mut() = None;
         *self.ucm.borrow_mut() = None;
-        // Dropping our references lets WebKit tear the view (and possibly its process) down.
+        // Ending the page's process gives its memory back now (WebKit otherwise keeps it for
+        // reuse). Not when a popup/opener shares it: that would take the other tab down too.
+        if !self.related.get() {
+            view.terminate_web_process();
+        }
         self.content.remove(&view);
         drop(view);
         self.label.style_context().add_class("tab-discarded");
@@ -571,6 +578,9 @@ impl Tab {
         let w = weak.clone();
         view.connect_web_process_terminated(move |v, reason| {
             let Some(t) = w.upgrade() else { return };
+            if reason == webkit2gtk::WebProcessTerminationReason::TerminatedByApi {
+                return; // we ended it (tab unloaded)
+            }
             let uri = v.uri().map(|u| u.to_string()).unwrap_or_default();
             let why = match reason {
                 webkit2gtk::WebProcessTerminationReason::ExceededMemoryLimit => "it used too much memory",

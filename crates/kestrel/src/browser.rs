@@ -661,6 +661,8 @@ impl BrowserWindow {
     pub fn new_tab_related(self: &Rc<Self>, opener: &Rc<Tab>, _uri: &str) -> Rc<Tab> {
         let tab = Tab::new(self, self.private);
         let related = opener.view();
+        tab.related.set(true);
+        opener.related.set(true);
         tab.ensure_view(related.as_ref());
         self.attach_tab(&tab, self.insert_position(Some(opener)), true);
         tab

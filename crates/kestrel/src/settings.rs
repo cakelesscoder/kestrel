@@ -172,10 +172,19 @@ fn path() -> PathBuf {
 }
 
 fn load() -> Settings {
-    std::fs::read(path())
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    let Ok(bytes) = std::fs::read(path()) else { return Settings::default() };
+    match serde_json::from_slice(&bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            // Keep the unreadable file (a hand edit with a typo?) instead of overwriting it
+            // with defaults on the next change.
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let bad = path().with_extension(format!("json.bad-{stamp}"));
+            let _ = std::fs::copy(path(), &bad);
+            eprintln!("kestrel: settings.json couldn't be read ({e}); using defaults. Your file was kept as {}", bad.display());
+            Settings::default()
+        }
+    }
 }
 
 /// A copy of the current settings.

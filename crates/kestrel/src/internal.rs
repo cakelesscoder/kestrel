@@ -71,16 +71,34 @@ fn serve(req: &URISchemeRequest) {
     let (name, path) = rest.split_once('/').unwrap_or((rest, ""));
     let name = name.split(['?', '#']).next().unwrap_or("");
     if path == "wallpaper" {
-        // Only the file Pywal itself points at.
-        if let Some(wp) = theme::palette().wallpaper {
-            if let Ok(bytes) = std::fs::read(&wp) {
-                let mime = if wp.to_lowercase().ends_with(".png") { "image/png" } else if wp.to_lowercase().ends_with(".webp") { "image/webp" } else { "image/jpeg" };
-                finish(req, bytes, mime);
-                return;
-            }
+        // Only the file Pywal itself points at, shrunk: it's shown heavily blurred, so a tiny
+        // image upscaled looks the same and costs ~1 MB instead of ~100 MB of decoded pixels.
+        if let Some(bytes) = theme::palette().wallpaper.and_then(|wp| small_wallpaper(&wp)) {
+            finish(req, bytes, "image/jpeg");
+            return;
         }
         let mut e = glib::Error::new(gio::IOErrorEnum::NotFound, "no wallpaper");
         req.finish_error(&mut e);
+        return;
+    }
+    if name == "favicon" {
+        // kestrel://favicon?u=<page url> → that page's icon from WebKit's favicon database.
+        let page_url = url::Url::parse(&uri).ok().and_then(|u| u.query_pairs().find(|(k, _)| k == "u").map(|(_, v)| v.into_owned())).unwrap_or_default();
+        let ctx = engine::context(false);
+        let req = req.clone();
+        match ctx.favicon_database() {
+            Some(db) => db.favicon(&page_url, gio::Cancellable::NONE, move |r| match r.ok().and_then(|s| surface_png(&s)) {
+                Some(png) => finish(&req, png, "image/png"),
+                None => {
+                    let mut e = glib::Error::new(gio::IOErrorEnum::NotFound, "no icon");
+                    req.finish_error(&mut e);
+                }
+            }),
+            None => {
+                let mut e = glib::Error::new(gio::IOErrorEnum::NotFound, "no icon database");
+                req.finish_error(&mut e);
+            }
+        }
         return;
     }
     match render(if name.is_empty() { "newtab" } else { name }) {
@@ -90,6 +108,26 @@ fn serve(req: &URISchemeRequest) {
             finish(req, html.into_bytes(), "text/html");
         }
     }
+}
+
+fn surface_png(s: &gtk::cairo::Surface) -> Option<Vec<u8>> {
+    let img = gtk::cairo::ImageSurface::try_from(s.clone()).ok()?;
+    let pb = gtk::gdk::pixbuf_get_from_surface(s, 0, 0, img.width(), img.height())?;
+    pb.save_to_bufferv("png", &[]).ok()
+}
+
+fn small_wallpaper(path: &str) -> Option<Vec<u8>> {
+    thread_local! {
+        static CACHE: RefCell<Option<(String, std::time::SystemTime, Vec<u8>)>> = const { RefCell::new(None) };
+    }
+    let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    if let Some(hit) = CACHE.with(|c| c.borrow().as_ref().filter(|(p, t, _)| p == path && *t == mtime).map(|x| x.2.clone())) {
+        return Some(hit);
+    }
+    let pb = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 160, -1, true).ok()?;
+    let bytes = pb.save_to_bufferv("jpeg", &[("quality", "85")]).ok()?;
+    CACHE.with(|c| *c.borrow_mut() = Some((path.to_string(), mtime, bytes.clone())));
+    Some(bytes)
 }
 
 /// A standalone page for load failures (no kestrel:// resources: it's shown under the
