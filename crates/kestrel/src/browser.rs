@@ -68,6 +68,10 @@ pub struct BrowserWindow {
     toolbar: gtk::Box,
     outer: gtk::Box,
     chrome: gtk::Box,
+    /// Permanent start action widget of the notebook: GTK3 can't remove an action widget,
+    /// so the chrome bar moves in and out of this box for the one-row layout.
+    tab_start: gtk::Box,
+    menu_btn: RefCell<Option<gtk::MenuButton>>,
     url_holder: gtk::Box,
     url: gtk::Entry,
     back: gtk::Button,
@@ -231,6 +235,9 @@ impl BrowserWindow {
         chrome.pack_start(&progress, false, false, 0);
         outer.pack_start(&chrome, false, false, 0);
         outer.pack_start(&overlay, true, true, 0);
+        let tab_start = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        tab_start.set_no_show_all(true);
+        notebook.set_action_widget(&tab_start, gtk::PackType::Start);
         win.add(&outer);
 
         // Suggestions popover under the address bar
@@ -251,6 +258,8 @@ impl BrowserWindow {
             toolbar,
             outer,
             chrome,
+            tab_start,
+            menu_btn: RefCell::new(None),
             url_holder,
             url,
             back,
@@ -288,6 +297,36 @@ impl BrowserWindow {
                 }
             });
         }
+        // Test hook: KESTREL_DEBUG_CMDS="5:set appearance.single_row true|9:shot" runs commands at times.
+        if let Ok(spec) = std::env::var("KESTREL_DEBUG_CMDS") {
+            for item in spec.split('|') {
+                let Some((t, cmd)) = item.split_once(':') else { continue };
+                let (Ok(t), cmd) = (t.trim().parse::<f64>(), cmd.to_string()) else { continue };
+                let b2 = Rc::downgrade(&bw);
+                glib::timeout_add_local_once(std::time::Duration::from_secs_f64(t), move || {
+                    if let Some(b) = b2.upgrade() {
+                        eprintln!("DEBUG CMD {cmd}");
+                        match cmd.as_str() {
+                            "@shield" => b.shield.set_active(true),
+                            "@menu" => {
+                                if let Some(m) = b.menu_btn.borrow().as_ref() {
+                                    m.set_active(true)
+                                }
+                            }
+                            c if c.starts_with("@type ") => {
+                                b.url.grab_focus();
+                                b.url.set_text(&c[6..]);
+                                b.url.set_position(-1);
+                            }
+                            _ => crate::commands::run(&b, &cmd),
+                        }
+                        let in_nb = (b.chrome.parent().map(|p| p.type_().name()), b.chrome.parent().and_then(|p| p.parent()).map(|p| p.type_().name()), b.chrome.is_mapped(), crate::settings::get().appearance.single_row);
+                        eprintln!("  chrome parent={in_nb:?}");
+                    }
+                });
+            }
+        }
+        bw.menu_btn.replace(Some(menu.clone()));
         bw.connect_signals(&fprev, &fnext, &fclose, &menu);
         bw.install_actions();
         WINDOWS.with(|w| w.borrow_mut().push(bw.clone()));
@@ -329,31 +368,16 @@ impl BrowserWindow {
         }
         self.url.show();
         // In the tab row GTK only gives the toolbar its minimum size: make that the bar's width.
-        let single_row = a.single_row && a.tab_position == "top";
-        self.url.set_width_chars(if single_row { ((if a.url_max_width > 0 { a.url_max_width } else { 420 }) / 8) as i32 } else { -1 });
-        // One row: the toolbar becomes the notebook's start action widget (tabs to its right).
-        let single = a.single_row && a.tab_position == "top";
-        let in_notebook = self.chrome.parent().is_some_and(|p| p == *self.notebook.upcast_ref::<gtk::Widget>());
-        if single && !in_notebook {
-            self.outer.remove(&self.chrome);
-            self.notebook.set_action_widget(&self.chrome, gtk::PackType::Start);
-            // show_all() on the window doesn't reach the notebook's action area.
-            self.chrome.show_all();
-        } else if !single && in_notebook {
-            self.notebook.remove(&self.chrome);
-            self.chrome.set_size_request(-1, -1);
-            self.outer.pack_start(&self.chrome, false, false, 0);
-            self.chrome.show();
-        }
-        if !single {
-            // Above or below the page.
-            let pos = if a.url_position == "bottom" { 1 } else { 0 };
-            self.outer.reorder_child(&self.chrome, pos);
-            self.chrome.reorder_child(&self.progress, if a.url_position == "bottom" { 0 } else { 1 });
-        }
+        let vertical = a.tab_position == "left" || a.tab_position == "right";
+        let single = a.single_row && !vertical;
+        self.url.set_width_chars(if single { ((if a.url_max_width > 0 { a.url_max_width } else { 420 }) / 8) as i32 } else { -1 });
+        self.place_chrome();
         if a.progress == "none" {
             self.progress.set_no_show_all(true);
             self.progress.hide();
+        } else {
+            self.progress.set_no_show_all(false);
+            self.progress.show();
         }
         // Toolbar buttons
         self.back.set_visible(a.show_back_forward);
@@ -362,6 +386,59 @@ impl BrowserWindow {
         self.shield.set_visible(a.show_shield);
         self.star.set_visible(a.show_bookmark);
         self.downloads_btn.set_visible(a.show_downloads);
+    }
+
+    /// Put the chrome bar (toolbar + progress) where the layout wants it:
+    /// - one row: in the tab strip, left of the tabs;
+    /// - in page: inside the current tab, between the tab strip and the page (tabs above it);
+    /// - otherwise: above or below everything, outside the tabs.
+    fn place_chrome_in(&self, root: &gtk::Box) {
+        if let Some(p) = self.chrome.parent().and_then(|p| p.downcast::<gtk::Container>().ok()) {
+            p.remove(&self.chrome);
+        }
+        root.pack_start(&self.chrome, false, false, 0);
+        let bottom = settings::get().appearance.url_position == "bottom";
+        let n = root.children().len() as i32;
+        root.reorder_child(&self.chrome, if bottom { n - 1 } else { 0 });
+        self.chrome.show();
+    }
+
+    pub fn place_chrome(&self) {
+        let a = settings::get().appearance;
+        let vertical = a.tab_position == "left" || a.tab_position == "right";
+        let single = a.single_row && !vertical;
+        let bottom = a.url_position == "bottom";
+        let target: gtk::Box = if single {
+            self.tab_start.clone()
+        } else if a.url_in_page {
+            match self.current() {
+                Some(t) => t.root.clone(),
+                None => self.outer.clone(),
+            }
+        } else {
+            self.outer.clone()
+        };
+        let parent = self.chrome.parent();
+        if parent.as_ref() != Some(target.upcast_ref::<gtk::Widget>()) {
+            if let Some(p) = parent.and_then(|p| p.downcast::<gtk::Container>().ok()) {
+                p.remove(&self.chrome);
+            }
+            target.pack_start(&self.chrome, false, false, 0);
+        }
+        if single {
+            self.tab_start.show();
+            self.chrome.show_all();
+        } else {
+            self.tab_start.hide();
+            // Above or below the page.
+            let n = target.children().len() as i32;
+            target.reorder_child(&self.chrome, if bottom { n - 1 } else { 0 });
+            self.chrome.show();
+        }
+        self.chrome.reorder_child(&self.progress, if bottom && !single { 0 } else { 1 });
+        // Inside the page the bar belongs to the page surface; outside it is window chrome.
+        let sc = self.chrome.style_context();
+        if a.url_in_page && !single { sc.add_class("in-page") } else { sc.remove_class("in-page") }
     }
 
     fn connect_signals(self: &Rc<Self>, fprev: &gtk::Button, fnext: &gtk::Button, fclose: &gtk::Button, menu: &gtk::MenuButton) {
@@ -481,6 +558,9 @@ impl BrowserWindow {
             let Some(me) = w2.upgrade() else { return };
             let Some(tab) = me.tab_for_widget(page) else { return };
             tab.last_active.set(std::time::Instant::now());
+            if settings::get().appearance.url_in_page && me.chrome.parent().as_ref() != Some(tab.root.upcast_ref::<gtk::Widget>()) {
+                me.place_chrome_in(&tab.root);
+            }
             if tab.discarded.borrow().is_some() {
                 tab.restore();
             }
@@ -765,7 +845,13 @@ impl BrowserWindow {
         self.tabs.borrow_mut().retain(|t| !Rc::ptr_eq(t, tab));
         // Removing the page lets GTK tear the view down (destroying it by hand races
         // WebKit's accessibility objects).
+        if self.chrome.parent().as_ref() == Some(tab.root.upcast_ref::<gtk::Widget>()) {
+            tab.root.remove(&self.chrome);
+        }
         self.notebook.remove_page(Some(n));
+        if self.chrome.parent().is_none() {
+            self.place_chrome();
+        }
         tab.release_view();
         crate::session::mark_dirty();
     }
@@ -1384,7 +1470,7 @@ impl BrowserWindow {
                 t.passthrough.set(on);
                 t.show_badge();
             }));
-            let ext = engine::external_browser().map(|b| b.split_whitespace().next().unwrap_or("").to_string()).unwrap_or_else(|| "another browser".into());
+            let ext = engine::external_browser_name().unwrap_or_else(|| "another browser".into());
             toggle(&format!("Always open in {ext} (WebGPU, DRM)"), "external", false, Rc::new(|_| {}));
             let t = tab.clone();
             toggle("WebRTC (calls)", "webrtc", s.webrtc, Rc::new(move |_| {
@@ -1463,42 +1549,164 @@ impl BrowserWindow {
     }
 
     fn main_menu(self: &Rc<Self>) -> gtk::Popover {
-        let menu = gio::Menu::new();
-        let s1 = gio::Menu::new();
-        s1.append(Some("New tab\tCtrl+T"), Some("win.cmd::tab-new"));
-        s1.append(Some("New window\tCtrl+N"), Some("win.cmd::window-new"));
-        s1.append(Some("New private window\tCtrl+Shift+P"), Some("win.cmd::private"));
-        s1.append(Some("Reopen closed tab\tCtrl+Shift+T"), Some("win.cmd::undo"));
-        menu.append_section(None, &s1);
-        let s2 = gio::Menu::new();
-        s2.append(Some("Command palette\tCtrl+K"), Some("win.cmd::palette"));
-        s2.append(Some("Find in page\tCtrl+F"), Some("win.cmd::find"));
-        s2.append(Some("Translate page\tCtrl+Shift+L"), Some("win.cmd::translate"));
-        s2.append(Some("Reader view\tCtrl+Alt+R"), Some("win.cmd::reader"));
-        s2.append(Some("Print…\tCtrl+P"), Some("win.cmd::print"));
-        s2.append(Some("Save page as…\tCtrl+S"), Some("win.cmd::save"));
-        menu.append_section(None, &s2);
-        let s3 = gio::Menu::new();
-        s3.append(Some("History\tCtrl+H"), Some("win.cmd::history"));
-        s3.append(Some("Bookmarks\tCtrl+Shift+O"), Some("win.cmd::bookmarks"));
-        s3.append(Some("Downloads\tCtrl+J"), Some("win.cmd::downloads"));
-        s3.append(Some("Passwords"), Some("win.cmd::passwords"));
-        menu.append_section(None, &s3);
-        let s4 = gio::Menu::new();
-        s4.append(Some("Zoom in\tCtrl++"), Some("win.cmd::zoom-in"));
-        s4.append(Some("Zoom out\tCtrl+-"), Some("win.cmd::zoom-out"));
-        s4.append(Some("Reset zoom\tCtrl+0"), Some("win.cmd::zoom-reset"));
-        s4.append(Some("Full screen\tF11"), Some("win.cmd::fullscreen"));
-        s4.append(Some("Developer tools\tF12"), Some("win.cmd::inspector"));
-        menu.append_section(None, &s4);
-        let s5 = gio::Menu::new();
-        s5.append(Some("Appearance"), Some("win.cmd::appearance"));
-        s5.append(Some("Settings"), Some("win.cmd::settings"));
-        s5.append(Some("Keyboard shortcuts"), Some("win.cmd::help"));
-        s5.append(Some("Quit\tCtrl+Q"), Some("win.cmd::quit"));
-        menu.append_section(None, &s5);
-        let pop = gtk::Popover::from_model(Some(&self.toolbar), &menu);
+        let pop = gtk::Popover::new(Some(&self.toolbar));
         pop.style_context().add_class("kestrel-pop");
+        pop.style_context().add_class("kmenu");
+        let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        col.set_margin_top(6);
+        col.set_margin_bottom(6);
+        col.set_margin_start(6);
+        col.set_margin_end(6);
+        let w = Rc::downgrade(self);
+        let run = {
+            let w = w.clone();
+            let pop = pop.clone();
+            move |cmd: &'static str, close: bool| {
+                let w = w.clone();
+                let pop = pop.clone();
+                move || {
+                    if close {
+                        pop.popdown();
+                    }
+                    if let Some(me) = w.upgrade() {
+                        commands::run(&me, cmd);
+                    }
+                }
+            }
+        };
+        // Quick actions: big buttons across the top.
+        let quick = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        quick.set_homogeneous(true);
+        quick.style_context().add_class("kmenu-quick");
+        for (icon, label, cmd, tip) in [
+            ("tab-new-symbolic", "New tab", "tab-new", "Ctrl+T"),
+            ("window-new-symbolic", "Window", "window-new", "Ctrl+N"),
+            ("view-conceal-symbolic", "Private", "private", "Ctrl+Shift+P"),
+            ("edit-undo-symbolic", "Reopen", "undo", "Ctrl+Shift+T"),
+        ] {
+            let b = gtk::Button::new();
+            b.set_relief(gtk::ReliefStyle::None);
+            b.set_tooltip_text(Some(&format!("{label} ({tip})")));
+            let v = gtk::Box::new(gtk::Orientation::Vertical, 3);
+            let im = gtk::Image::from_icon_name(Some(icon), gtk::IconSize::Button);
+            im.set_pixel_size(18);
+            v.pack_start(&im, false, false, 0);
+            let l = gtk::Label::new(Some(label));
+            l.style_context().add_class("kmenu-small");
+            v.pack_start(&l, false, false, 0);
+            b.add(&v);
+            let f = run(cmd, true);
+            b.connect_clicked(move |_| f());
+            quick.pack_start(&b, true, true, 0);
+        }
+        col.pack_start(&quick, false, false, 0);
+        let sep = || {
+            let s = gtk::Separator::new(gtk::Orientation::Horizontal);
+            s.set_margin_top(5);
+            s.set_margin_bottom(5);
+            s
+        };
+        // Zoom: − 100% + and full screen, without closing the menu.
+        col.pack_start(&sep(), false, false, 0);
+        let zrow = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        zrow.style_context().add_class("kmenu-zoom");
+        let zl = gtk::Label::new(Some("Zoom"));
+        zl.set_xalign(0.0);
+        zl.set_margin_start(10);
+        zrow.pack_start(&zl, true, true, 0);
+        let pct = gtk::Button::with_label("100%");
+        pct.set_relief(gtk::ReliefStyle::None);
+        pct.set_tooltip_text(Some("Reset zoom (Ctrl+0)"));
+        pct.style_context().add_class("kmenu-pct");
+        let zbtn = |icon: &str, tip: &str| {
+            let b = gtk::Button::from_icon_name(Some(icon), gtk::IconSize::Button);
+            b.set_relief(gtk::ReliefStyle::None);
+            b.set_tooltip_text(Some(tip));
+            b
+        };
+        let zout = zbtn("zoom-out-symbolic", "Zoom out (Ctrl+-)");
+        let zin = zbtn("zoom-in-symbolic", "Zoom in (Ctrl++)");
+        let fs = zbtn("view-fullscreen-symbolic", "Full screen (F11)");
+        let refresh = {
+            let w = w.clone();
+            let pct = pct.clone();
+            move || {
+                let z = w.upgrade().and_then(|me| me.current()).and_then(|t| t.view()).map(|v| v.zoom_level()).unwrap_or(1.0);
+                pct.set_label(&format!("{:.0}%", z * 100.0));
+            }
+        };
+        for (b, cmd) in [(&zout, "zoom-out"), (&pct, "zoom-reset"), (&zin, "zoom-in")] {
+            let f = run(cmd, false);
+            let r = refresh.clone();
+            b.connect_clicked(move |_| {
+                f();
+                r();
+            });
+        }
+        let f = run("fullscreen", true);
+        fs.connect_clicked(move |_| f());
+        zrow.pack_start(&zout, false, false, 0);
+        zrow.pack_start(&pct, false, false, 0);
+        zrow.pack_start(&zin, false, false, 0);
+        let vs = gtk::Separator::new(gtk::Orientation::Vertical);
+        vs.set_margin_start(4);
+        vs.set_margin_end(4);
+        zrow.pack_start(&vs, false, false, 0);
+        zrow.pack_start(&fs, false, false, 0);
+        col.pack_start(&zrow, false, false, 0);
+        // Item rows: icon, label, shortcut on the right.
+        let sections: [&[(&str, &str, &'static str, &str)]; 4] = [
+            &[
+                ("system-search-symbolic", "Command palette", "palette", "Ctrl+K"),
+                ("edit-find-symbolic", "Find in page", "find", "Ctrl+F"),
+                ("preferences-desktop-locale-symbolic", "Translate page", "translate", "Ctrl+Shift+L"),
+                ("view-paged-symbolic", "Reader view", "reader", "Ctrl+Alt+R"),
+                ("document-print-symbolic", "Print…", "print", "Ctrl+P"),
+                ("document-save-as-symbolic", "Save page as…", "save", "Ctrl+S"),
+            ],
+            &[
+                ("document-open-recent-symbolic", "History", "history", "Ctrl+H"),
+                ("user-bookmarks-symbolic", "Bookmarks", "bookmarks", "Ctrl+Shift+O"),
+                ("folder-download-symbolic", "Downloads", "downloads", "Ctrl+J"),
+                ("dialog-password-symbolic", "Passwords", "passwords", ""),
+            ],
+            &[
+                ("preferences-desktop-appearance-symbolic", "Appearance", "appearance", ""),
+                ("emblem-system-symbolic", "Settings", "settings", ""),
+                ("input-keyboard-symbolic", "Keyboard shortcuts", "help", "?"),
+                ("utilities-terminal-symbolic", "Developer tools", "inspector", "F12"),
+            ],
+            &[("application-exit-symbolic", "Quit", "quit", "Ctrl+Q")],
+        ];
+        for sec in sections {
+            col.pack_start(&sep(), false, false, 0);
+            for &(icon, label, cmd, accel) in sec {
+                let b = gtk::Button::new();
+                b.set_relief(gtk::ReliefStyle::None);
+                b.style_context().add_class("kmenu-item");
+                let h = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+                let im = gtk::Image::from_icon_name(Some(icon), gtk::IconSize::Menu);
+                im.set_pixel_size(16);
+                im.style_context().add_class("kmenu-icon");
+                h.pack_start(&im, false, false, 0);
+                let l = gtk::Label::new(Some(label));
+                l.set_xalign(0.0);
+                h.pack_start(&l, true, true, 0);
+                if !accel.is_empty() {
+                    let a = gtk::Label::new(Some(accel));
+                    a.style_context().add_class("kmenu-accel");
+                    h.pack_end(&a, false, false, 0);
+                }
+                b.add(&h);
+                let f = run(cmd, true);
+                b.connect_clicked(move |_| f());
+                col.pack_start(&b, false, false, 0);
+            }
+        }
+        col.set_size_request(290, -1);
+        col.show_all();
+        pop.add(&col);
+        pop.connect_show(move |_| refresh());
         pop
     }
 }

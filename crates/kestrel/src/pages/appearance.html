@@ -220,7 +220,7 @@ const D = {
   tab_position: 'top', tab_style: 'pill', tab_indicator: 'bottom', tab_indicator_width: 2, tab_indicator_color: 'gradient',
   tab_min_width: 120, tab_max_width: 220, tab_vertical_width: 240, tab_height: 30, tab_radius: 9, tab_gap: 2, tab_close: 'hover', tab_icons: true, tab_border: false,
   url_position: 'top', url_style: 'filled', url_height: 32, url_radius: 10, url_max_width: 0, url_font_scale: 1.0,
-  show_back_forward: true, show_reload: true, show_shield: true, show_bookmark: true, show_downloads: true, progress: 'line', single_row: false,
+  show_back_forward: true, show_reload: true, show_shield: true, show_bookmark: true, show_downloads: true, progress: 'line', single_row: false, url_in_page: false,
   radius: 12, font_scale: 1.0, newtab_wallpaper: true,
 };
 // Used only until `theme.info` answers (same list as settings.rs `presets()`).
@@ -338,9 +338,9 @@ function seg(k, opts, big) {
     return `<button type=button role=radio aria-checked=${sel} tabindex=${sel ? 0 : -1} data-v="${esc(v)}">${icon ? ICON[icon] : ''}${esc(label)}</button>`;
   }).join('')}</div>`;
 }
-function tiles(k, opts, cls = '') {
+function tiles(k, opts, cls = '', cur = A[k]) {
   return `<div class=tiles role=radiogroup data-k=${k}>${opts.map(([v, label, art]) => {
-    const sel = String(A[k]) === String(v);
+    const sel = String(cur) === String(v);
     return `<button type=button class="tile ${cls}" role=radio aria-checked=${sel} tabindex=${sel ? 0 : -1} data-v="${esc(v)}"><div class=art>${art}</div>${esc(label)}</button>`;
   }).join('')}</div>`;
 }
@@ -379,6 +379,32 @@ const ART = {
   url(s) {
     const st = { filled: 'background:var(--surface2)', outline: 'box-shadow:inset 0 0 0 1.5px var(--muted)', minimal: '' }[s];
     return `<i style="left:8px;right:8px;top:12px;height:22px;border-radius:11px;${st}"><i style="left:9px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--accent)"></i><i style="left:22px;top:9px;width:24px;height:4px;border-radius:2px;background:var(--fg);opacity:.6"></i></i>`;
+  },
+  lay(m) {
+    const T = A.tab_position, U = A.url_position;
+    const vert = T === 'left' || T === 'right';
+    const url = (y, x0 = '6px', x1 = '6px') => `<i style="left:${x0};right:${x1};top:${y}px;height:9px;border-radius:5px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--border)"><i style="left:4px;top:2.5px;width:4px;height:4px;border-radius:50%;background:var(--accent)"></i></i>`;
+    const tabs = (y, x0 = '6px', x1 = '6px') => `<i style="left:${x0};right:${x1};top:${y}px;height:7px;display:flex;gap:3px"><i style="position:static;flex:1;border-radius:3px;background:var(--accent);opacity:.85"></i><i style="position:static;flex:1;border-radius:3px;background:var(--fg);opacity:.25"></i><i style="position:static;flex:1;border-radius:3px;background:var(--fg);opacity:.25"></i></i>`;
+    if (m === 'row') return url(T === 'bottom' ? 31 : 6, '6px', '52%') + tabs(T === 'bottom' ? 32 : 7, '52%', '6px');
+    if (vert) {
+      const side = `<i style="${T}:6px;top:${m === 'outer' && U === 'top' ? 20 : 6}px;bottom:${m === 'outer' && U === 'bottom' ? 20 : 6}px;width:12px;border-radius:3px;background:var(--fg);opacity:.22"></i>`;
+      const ux = m === 'inner' ? (T === 'left' ? ['22px', '6px'] : ['6px', '22px']) : ['6px', '6px'];
+      return side + url(U === 'top' ? 6 : 31, ...ux);
+    }
+    // Horizontal tabs: rows top to bottom, 'p' is the page; rows before it stack from the
+    // top edge, rows after it from the bottom edge.
+    const ORDER = {
+      outer: { top: { top: 'utp', bottom: 'upt' }, bottom: { top: 'tpu', bottom: 'ptu' } },
+      inner: { top: { top: 'tup', bottom: 'upt' }, bottom: { top: 'tpu', bottom: 'put' } },
+    };
+    const o = ORDER[m][U][T];
+    const [before, after] = o.split('p');
+    const H = { u: 9, t: 7 };
+    let out = '', y = 6;
+    for (const r of before) { out += r === 'u' ? url(y) : tabs(y); y += H[r] + 4; }
+    y = 40;
+    for (const r of [...after].reverse()) { y -= H[r]; out += r === 'u' ? url(y) : tabs(y); y -= 4; }
+    return out;
   },
   upos(side) {
     return `<i style="left:6px;right:6px;${side}:6px;height:10px;border-radius:5px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--border)"><i style="left:5px;top:3px;width:4px;height:4px;border-radius:50%;background:var(--accent)"></i></i><i style="left:12px;right:12px;${side === 'top' ? 'top:24px' : 'bottom:24px'};height:4px;border-radius:2px;background:var(--fg);opacity:.25"></i>`;
@@ -486,11 +512,18 @@ function tabsSection() {
 
 function barSection() {
   const btn = (k, n, icon) => `<button type=button class=chipt role=switch aria-checked=${!!A[k]} data-toggle=${k}>${ICON[icon]}${n}</button>`;
-  const canSingle = A.tab_position === 'top';
+  const vert = A.tab_position === 'left' || A.tab_position === 'right';
+  const cur = A.single_row && !vert ? 'row' : A.url_in_page ? 'inner' : 'outer';
+  const top = A.tab_position === 'top', utop = A.url_position === 'top';
+  const names = top && utop ? ['Bar on top', 'Tabs on top', 'One row']
+    : !top && !utop && !vert ? ['Bar at bottom', 'Tabs at bottom', 'One row']
+    : ['Full width', 'Over the page', 'One row'];
+  const lay = [['outer', names[0], ART.lay('outer')], ['inner', names[1], ART.lay('inner')]];
+  if (!vert) lay.push(['row', names[2], ART.lay('row')]);
   return sec('s-bar', 'bar', 'Address bar & toolbar', 'The bar you type in and the buttons around it.',
     row('Position', '', tiles('url_position', [['top', 'Top', ART.upos('top')], ['bottom', 'Bottom', ART.upos('bottom')]], 'sm')) +
+    row('Layout', vert ? 'Address bar across the whole window, or only over the page beside the tabs.' : top === utop ? `Address bar ${utop ? 'above' : 'below'} the tabs, tabs ${utop ? 'above' : 'below'} the address bar, or both in one row.` : 'Tabs and address bar on opposite sides, or both in one row.', tiles('__layout', lay, 'sm', cur)) +
     row('Style', '', tiles('url_style', [['filled', 'Filled', ART.url('filled')], ['outline', 'Outline', ART.url('outline')], ['minimal', 'Minimal', ART.url('minimal')]], 'sm')) +
-    row('Tabs beside the address bar', canSingle ? 'One compact row: address bar on the left, tabs to its right.' : 'Only with tabs on top.', toggle('single_row', 'Tabs beside the address bar'), { off: !canSingle }) +
     srow('url_height', 'Height', '', 20, 64, 1, fmtPx) +
     srow('url_radius', 'Corner radius', '', 0, 32, 1, fmtPx) +
     srow('url_max_width', 'Maximum width', 'Fill stretches across the toolbar; a width keeps it centred.', 0, 1600, 20, (v) => (v ? v + ' px' : 'Fill')) +
@@ -554,7 +587,8 @@ function preview() {
     const col = [p.accent, p.accent2, '#6b7280', '#3b82f6'][i];
     return `<div class="${cls}"><span class=fi style="background:${col};color:${on(col)}">${l}</span><span>${esc(t)}</span><span class=x>${ICON.x}</span></div>`;
   };
-  const single = a.single_row && a.tab_position === 'top';
+  const single = a.single_row && !vert;
+  const inpage = a.url_in_page && !single;
   const bside = { top: 'b-bottom', bottom: 'b-top', left: 'b-right', right: 'b-left' }[a.tab_position];
   const tabsCls = `tb ${vert ? 'vert' : ''} ${a.tab_border && !single ? bside : ''} cl-${a.tab_close} ${a.tab_icons ? '' : 'noicons'} ${iconly ? 'iconly' : ''} ${single ? 'inrow' : ''}`;
   const tabsHtml = `<div class="${tabsCls}">${TABS.map(tab).join('')}${iconly ? '' : `<span class=newt>${ICON.plus}</span>`}</div>`;
@@ -562,15 +596,16 @@ function preview() {
   const prog = a.progress === 'line' ? `<div class="prog ${a.url_position === 'bottom' ? 'at-t' : 'at-b'}"></div>` : '';
   const toolbar = `<div class="tl${single ? ' single' : ''}">${a.show_back_forward ? b('show_back_forward', 'back') + `<span class="ib dim">${ICON.fwd}</span>` : ''}${b('show_reload', 'reload')}
     <div class=url>${ICON.lock}<span>en.wikipedia.org<span class=h>/wiki/Kestrel</span></span></div>${b('show_shield', 'shield')}${b('show_bookmark', 'star')}${b('show_downloads', 'down')}<span class=ib>${ICON.menu}</span>${prog}</div>`;
-  const page = `<div class=pg><div class=ck>9:41</div><div class=sr>Search or enter address</div><div class=sites>${'KWGYRN'.split('').map((c) => `<div class=site><b>${c}</b><i></i></div>`).join('')}</div></div>`;
+  let page = `<div class=pg><div class=ck>9:41</div><div class=sr>Search or enter address</div><div class=sites>${'KWGYRN'.split('').map((c) => `<div class=site><b>${c}</b><i></i></div>`).join('')}</div></div>`;
   // Same structure as the GTK window: the chrome (toolbar + loading bar) sits above or below
   // the notebook; the notebook carries the tabs on any side. Single row: the chrome becomes the
   // start of the tab row.
+  if (inpage) page = `<div class=col style="display:flex;flex-direction:column;flex:1;min-height:0;min-width:0">${a.url_position === 'bottom' ? page + toolbar : toolbar + page}</div>`;
   let nb;
   if (single) nb = `<div class=main><div class=srow style="display:flex;align-items:center;background:var(--tabsbg);${a.tab_border ? `box-shadow:inset 0 -1px ${vars['--pborder']}` : ''}">${toolbar}${tabsHtml}</div>${page}</div>`;
   else if (vert) nb = `<div class=nbr style="display:flex;flex:1;min-height:0">${a.tab_position === 'left' ? tabsHtml + `<div class=main>${page}</div>` : `<div class=main>${page}</div>` + tabsHtml}</div>`;
   else nb = `<div class=main>${a.tab_position === 'bottom' ? page + tabsHtml : tabsHtml + page}</div>`;
-  const inner = `<div class="w col">${wbg}${single ? nb : a.url_position === 'bottom' ? nb + toolbar : toolbar + nb}</div>`;
+  const inner = `<div class="w col">${wbg}${single || inpage ? nb : a.url_position === 'bottom' ? nb + toolbar : toolbar + nb}</div>`;
   const sc = $('#scaler');
   sc.innerHTML = inner;
   const w = sc.firstChild;
@@ -641,6 +676,11 @@ main.addEventListener('click', (e) => {
     }
     A = JSON.parse(JSON.stringify(D));
     K.toast && K.toast('Appearance reset');
+    return change(0);
+  }
+  if (grp && grp.dataset.k === '__layout' && t.dataset.v) {
+    A.single_row = t.dataset.v === 'row';
+    A.url_in_page = t.dataset.v === 'inner';
     return change(0);
   }
   if (grp && t.dataset.v != null && t.getAttribute('role') === 'radio') {

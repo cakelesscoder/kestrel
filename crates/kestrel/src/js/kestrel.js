@@ -34,6 +34,8 @@
 
   // Pages that need WebGPU (WebKitGTK has no WebGPU backend yet) usually say so.
   const checkGpu = () => {
+    // Internal pages and long articles that merely mention WebGPU are not WebGPU apps.
+    if (location.protocol === 'kestrel:' || !document.querySelector('canvas')) return;
     const t = (document.body && document.body.innerText || '').slice(0, 20000);
     if (/WebGPU/i.test(t) && /(not (supported|available|enabled)|unsupported|isn.?t (supported|available)|requires?|doesn.?t (support|have)|has no|no webgpu|without webgpu|enable)/i.test(t)) post({ t: 'needs-webgpu' });
   };

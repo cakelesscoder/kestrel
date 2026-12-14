@@ -408,9 +408,14 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
         "set" => {
             if let Some((k, v)) = arg.split_once(' ') {
                 let val: serde_json::Value = serde_json::from_str(v).unwrap_or(serde_json::Value::String(v.to_string()));
-                match settings::set_json(k, val) {
+                // `set appearance.single_row true` reaches into the appearance block.
+                let (top, res) = match k.split_once('.') {
+                    Some((group, field)) => (group, settings::set_json_path(group, field, val)),
+                    None => (k, settings::set_json(k, val)),
+                };
+                match res {
                     Ok(()) => {
-                        crate::internal::settings_changed(k);
+                        crate::internal::settings_changed(top);
                         win.toast(&format!("{k} = {v}"));
                     }
                     Err(e) => win.toast(&e),

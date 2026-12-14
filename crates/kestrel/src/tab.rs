@@ -638,9 +638,8 @@ impl Tab {
             return;
         }
         let Some(browser) = engine::external_browser() else { return };
-        let name = browser.split_whitespace().next().unwrap_or("").to_string();
-        let pretty = name.split(['-', '/']).next_back().unwrap_or(&name).to_string();
-        let pretty = pretty[..1].to_uppercase() + &pretty[1..];
+        let _ = browser;
+        let pretty = engine::external_browser_name().unwrap_or_else(|| "another browser".into());
         let (u1, u2, host) = (self.uri(), self.uri(), self.host());
         let private = self.private;
         let w1 = Rc::downgrade(self);

@@ -296,6 +296,17 @@ pub fn page_css() -> String {
     for (i, c) in p.colors.iter().enumerate() {
         out += &format!(":root{{--c{i}:{}}}\n", css_rgb(*c));
     }
+    if mode != "solid" {
+        // Over a wallpaper nothing guarantees contrast: a light scrim of the theme background
+        // under the whole page, a soft halo behind loose text (headings, captions, nav), and
+        // captions one step brighter than on a solid page.
+        let halo = if light { "rgba(255,255,255,.75)" } else { "rgba(0,0,0,.7)" };
+        out += &format!(
+            "html:root{{background:{scrim}}}\n             :root{{--muted:{muted2};--halo:{halo}}}\n             h1,h2,.sub,.loose,.empty{{filter:drop-shadow(0 0 1px {halo}) drop-shadow(0 1px 4px {halo})}}\n",
+            scrim = rgba(p.bg, if mode == "see-through" { 0.2 } else { 0.32 }),
+            muted2 = css_rgb(mix(p.fg, p.muted(), 0.45)),
+        );
+    }
     out
 }
 
@@ -528,6 +539,16 @@ popover.kestrel-pop entry {{ background: {s1}; color: {fg}; border: 1px solid {b
 popover.kestrel-pop button.suggested {{ background: {accent}; color: {on_accent}; border: none; }}
 popover.kestrel-pop switch:checked {{ background: {accent}; border-color: {accent}; }}
 popover.kestrel-pop separator {{ background: {border}; }}
+popover.kmenu button {{ border-radius: {rs}px; padding: 6px 10px; min-height: 0; }}
+popover.kmenu .kmenu-quick button {{ padding: 8px 2px 6px; background: {s1}; }}
+popover.kmenu .kmenu-quick button:hover {{ background: {hover}; }}
+popover.kmenu .kmenu-quick button:hover image {{ color: {accent}; }}
+popover.kmenu .kmenu-small {{ font-size: 0.85em; opacity: 0.8; }}
+popover.kmenu .kmenu-accel {{ opacity: 0.45; font-size: 0.9em; }}
+popover.kmenu .kmenu-icon {{ opacity: 0.75; }}
+popover.kmenu .kmenu-item:hover .kmenu-icon {{ opacity: 1; color: {accent}; }}
+popover.kmenu .kmenu-pct {{ min-width: 52px; font-feature-settings: "tnum"; }}
+popover.kmenu .kmenu-zoom button {{ padding: 5px 8px; }}
 .kestrel .infobar {{ background-color: {toolbar_bg}; background-image: linear-gradient(to right, {accent_soft}, {accent2_soft}); color: {fg}; padding: 6px 10px; border-bottom: 1px solid {border}; }}
 .kestrel .infobar button {{ background: {s1}; color: {fg}; border: none; box-shadow: none; border-radius: {rs}px; padding: 3px 12px; }}
 .kestrel .infobar button.suggested {{ background: {accent}; color: {on_accent}; }}

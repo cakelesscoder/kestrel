@@ -242,8 +242,15 @@ fn retryable(e: &DbusError) -> bool {
 
 fn describe(e: DbusError) -> String {
     match e {
-        DbusError::Dismissed => "keyring unlock was cancelled".into(),
-        e => format!("keyring: {e}"),
+        DbusError::Dismissed => "Keyring unlock was cancelled.".into(),
+        e => {
+            let raw = e.to_string();
+            if raw.contains("ServiceUnknown") || raw.contains("NameHasNoOwner") || raw.contains("was not provided") {
+                "No system keyring is running. Start KWallet or GNOME Keyring (anything providing the Secret Service) and reload this page.".into()
+            } else {
+                format!("Keyring error: {raw}")
+            }
+        }
     }
 }
 

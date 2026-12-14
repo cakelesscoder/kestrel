@@ -341,3 +341,12 @@ pub fn remove_website_data(dm: &WebsiteDataManager, types: webkit2gtk::WebsiteDa
         gtk::glib::ffi::g_list_free(list);
     }
 }
+
+/// "firefox --new-window" → "Firefox": the external browser's name for buttons and menus.
+pub fn external_browser_name() -> Option<String> {
+    let b = external_browser()?;
+    let name = b.split_whitespace().next()?.rsplit('/').next()?.to_string();
+    let name = name.split('-').next().unwrap_or(&name).to_string();
+    let mut c = name.chars();
+    Some(c.next()?.to_uppercase().collect::<String>() + c.as_str())
+}

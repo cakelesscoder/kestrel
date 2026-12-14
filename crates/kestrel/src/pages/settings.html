@@ -1,8 +1,9 @@
 <style>
 .layout{display:grid;grid-template-columns:200px 1fr;gap:28px}
-nav{position:sticky;top:30px;align-self:start}
-nav a{display:block;padding:7px 12px;border-radius:9px;color:var(--muted)}
+nav{position:sticky;top:30px;align-self:start;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius,14px);padding:6px;backdrop-filter:blur(14px)}
+nav a{display:block;padding:7px 12px;border-radius:var(--radius-sm,9px);color:var(--muted)}
 nav a:hover{background:var(--surface2);color:var(--fg);text-decoration:none}
+nav a.on{background:var(--accent-soft);color:var(--fg);box-shadow:inset 3px 0 0 var(--accent)}
 section{scroll-margin-top:24px}
 .set{display:flex;align-items:center;gap:16px;padding:12px 14px;border-radius:10px}
 .set + .set{border-top:1px solid var(--border)}
@@ -148,4 +149,13 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.site) { await K.call('site.delete', { host: t.dataset.site, key: t.dataset.key }); t.closest('.set').remove(); }
 });
 K.call('settings.get').then((d) => { S = d.settings; info = d; K.$('#ver').textContent = 'Kestrel ' + d.version + (d.pywal ? ' · Pywal colours' : ''); render(); });
+// Highlight the section in view.
+const spy = () => {
+  let cur = null;
+  for (const sec of document.querySelectorAll('section[id]')) if (sec.getBoundingClientRect().top < 140) cur = sec.id;
+  cur = cur || 'general';
+  for (const a of document.querySelectorAll('nav a')) a.classList.toggle('on', a.getAttribute('href') === '#' + cur);
+};
+addEventListener('scroll', spy, { passive: true });
+setTimeout(spy, 50);
 </script>

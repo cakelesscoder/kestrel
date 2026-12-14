@@ -206,6 +206,18 @@ pub fn set_json(key: &str, value: serde_json::Value) -> Result<(), String> {
     Ok(())
 }
 
+pub fn set_json_path(group: &str, field: &str, value: serde_json::Value) -> Result<(), String> {
+    let mut v = serde_json::to_value(get()).map_err(|e| e.to_string())?;
+    let g = v.get_mut(group).and_then(|g| g.as_object_mut()).ok_or(format!("unknown setting {group}"))?;
+    if !g.contains_key(field) {
+        return Err(format!("unknown setting {group}.{field}"));
+    }
+    g.insert(field.to_string(), value);
+    let new: Settings = serde_json::from_value(v).map_err(|e| e.to_string())?;
+    update(|s| *s = new);
+    Ok(())
+}
+
 /// Five colours make a theme: window background, panels, text,
 /// and two accents.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -288,6 +300,8 @@ pub struct Appearance {
     /// Loading bar: "line" | "none"
     pub progress: String,
     /// Tabs and toolbar in one row (tabs to the right of the address bar), when tabs are on top.
+    /// Address bar inside the page area, so the tabs sit outside it (above it when both are on top).
+    pub url_in_page: bool,
     pub single_row: bool,
 
     // ----- general -----
@@ -364,6 +378,7 @@ impl Default for Appearance {
             show_downloads: true,
             progress: "line".into(),
             single_row: false,
+            url_in_page: false,
             radius: 12,
             font_scale: 1.0,
             newtab_wallpaper: true,

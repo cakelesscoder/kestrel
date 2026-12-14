@@ -1,10 +1,16 @@
 <style>
 .layout{display:grid;grid-template-columns:210px 1fr;gap:22px;margin-top:18px}
+.folders{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius,14px);padding:6px;backdrop-filter:blur(14px);align-self:start}
 .folders .f{padding:7px 12px;border-radius:9px;cursor:pointer;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .folders .f:hover{background:var(--surface2);color:var(--fg)}
-.folders .f.on{background:var(--accent-soft);color:var(--accent)}
+.folders .f.on{background:var(--accent-soft);color:var(--fg);box-shadow:inset 3px 0 0 var(--accent)}
 .edit{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 12px 14px 52px}
 .edit input{width:100%}
+.hero{text-align:center;padding:34px 20px}
+.hero .big{font-size:40px;line-height:1;background:var(--grad);-webkit-background-clip:text;color:transparent;margin-bottom:10px}
+.hero b{display:block;font-size:16px;margin-bottom:4px}
+.hero .acts{display:flex;gap:8px;justify-content:center;margin-top:16px;flex-wrap:wrap}
+kbd{font:600 11.5px/1 ui-monospace,monospace;background:var(--surface2);border:1px solid var(--border);border-radius:5px;padding:2px 5px}
 </style>
 <div class=wrap>
   <h1>Bookmarks</h1>
@@ -28,7 +34,7 @@ const render = () => {
   K.$('#list').innerHTML = items.length ? `<div class=card>${items.map((b) => `
     <div data-id=${b.id}><div class=row>${K.icon(b.url)}<a class=grow href="#" data-url="${K.esc(b.url)}"><div class=t style="color:var(--fg)">${K.esc(b.title || b.url)}</div><div class=u>${K.esc(b.url)}</div></a>
     ${b.keyword ? `<span class=pill>${K.esc(b.keyword)}</span>` : ''}${folder === null && b.folder ? `<span class=muted style="font-size:12px">${K.esc(b.folder)}</span>` : ''}
-    <button class=ghost data-edit>Edit</button><button class="ghost danger" data-del>✕</button></div></div>`).join('')}</div>` : `<div class=empty>${all.length ? 'Nothing here.' : 'No bookmarks yet — press Ctrl+D on any page, or import them.'}</div>`;
+    <button class=ghost data-edit>Edit</button><button class="ghost danger" data-del>✕</button></div></div>`).join('')}</div>` : (all.length ? `<div class=empty>Nothing here.</div>` : `<div class="card hero"><div class=big>☆</div><b>No bookmarks yet</b><div class=muted>Press <kbd>Ctrl D</kbd> on any page, or bring yours over:</div><div class=acts><button data-imp=firefox>From Firefox</button><button data-imp=chromium>From Chromium</button><button data-imp=file>From a file…</button></div></div>`);
 };
 const load = async () => { all = await K.call('bookmarks.list'); render(); };
 K.$('#q').addEventListener('input', (e) => { q = e.target.value; render(); });
@@ -56,4 +62,11 @@ K.$('#imp').onchange = async (e) => {
 K.$('#file').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const n = await K.call('bookmarks.import', { html: await f.text() }); K.toast(`Imported ${n} bookmarks`); load(); };
 K.$('#exp').onclick = async () => K.download('kestrel-bookmarks.html', await K.call('bookmarks.export'), 'text/html');
 load();
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-imp]');
+  if (!b) return;
+  const sel = K.$('#imp');
+  sel.value = b.dataset.imp;
+  sel.dispatchEvent(new Event('change'));
+});
 </script>
