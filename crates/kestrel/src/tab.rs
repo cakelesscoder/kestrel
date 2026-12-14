@@ -275,11 +275,17 @@ impl Tab {
         *self.discarded.borrow_mut() = Some(d);
         *self.view.borrow_mut() = None;
         *self.ucm.borrow_mut() = None;
+        // Dropping our references lets WebKit tear the view (and possibly its process) down.
         self.content.remove(&view);
-        // Dropping our reference lets WebKit tear the view (and possibly its process) down.
-        unsafe { view.destroy() };
+        drop(view);
         self.label.style_context().add_class("tab-discarded");
         self.audio.hide();
+    }
+
+    /// Forget the view (tab closed): the widget tree owns and finalizes it.
+    pub fn release_view(&self) {
+        *self.view.borrow_mut() = None;
+        *self.ucm.borrow_mut() = None;
     }
 
     pub fn set_lazy(&self, uri: &str, title: &str, session: Option<glib::Bytes>) {

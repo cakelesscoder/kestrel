@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d2b3a"/><stop offset="1" stop-color="#0b1219"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f0a35e"/><stop offset="1" stop-color="#c2562b"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="232" height="232" rx="56" fill="url(#bg)"/>
+  <!-- swept wings of a hovering kestrel -->
+  <path d="M128 112 C 98 82, 62 70, 30 74 C 58 86, 80 104, 96 128 C 104 122, 116 116, 128 112 Z" fill="url(#wing)"/>
+  <path d="M128 112 C 158 82, 194 70, 226 74 C 198 86, 176 104, 160 128 C 152 122, 140 116, 128 112 Z" fill="url(#wing)"/>
+  <!-- body and tail -->
+  <path d="M128 100 C 142 104, 150 120, 146 146 L 140 190 L 128 206 L 116 190 L 110 146 C 106 120, 114 104, 128 100 Z" fill="#e8d9c4"/>
+  <path d="M118 176 L 128 206 L 138 176 Z" fill="#2b3946"/>
+  <!-- head -->
+  <circle cx="128" cy="96" r="16" fill="#9fb3c4"/>
+  <path d="M128 106 l -5 8 l 10 0 Z" fill="#f2c14e"/>
+  <circle cx="122" cy="94" r="2.6" fill="#0b1219"/><circle cx="134" cy="94" r="2.6" fill="#0b1219"/>
+  <!-- wing bars -->
+  <path d="M44 78 C 66 84, 82 98, 94 116" stroke="#2b3946" stroke-width="4" fill="none" stroke-linecap="round" opacity=".55"/>
+  <path d="M212 78 C 190 84, 174 98, 162 116" stroke="#2b3946" stroke-width="4" fill="none" stroke-linecap="round" opacity=".55"/>
+</svg>

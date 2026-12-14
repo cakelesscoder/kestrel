@@ -541,11 +541,7 @@ impl BrowserWindow {
                 if !me.private {
                     // Last regular window: the session saved above keeps its tabs.
                 }
-                for t in me.tabs.borrow().iter() {
-                    if let Some(v) = t.view() {
-                        v.try_close();
-                    }
-                }
+
             }
             glib::Propagation::Proceed
         });
@@ -686,11 +682,10 @@ impl BrowserWindow {
             self.notebook.set_current_page(Some(next));
         }
         self.tabs.borrow_mut().retain(|t| !Rc::ptr_eq(t, tab));
+        // Removing the page lets GTK tear the view down (destroying it by hand races
+        // WebKit's accessibility objects).
         self.notebook.remove_page(Some(n));
-        if let Some(v) = tab.view() {
-            v.try_close();
-            unsafe { v.destroy() };
-        }
+        tab.release_view();
         crate::session::mark_dirty();
     }
 

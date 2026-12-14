@@ -76,6 +76,13 @@ fn app_actions(app: &gtk::Application) {
     app.add_action(&show_file);
 }
 
+fn a11y_bus_reachable() -> bool {
+    let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") else { return true };
+    let sock = std::path::Path::new(&rt).join("at-spi").join("bus_0");
+    let alt = std::path::Path::new(&rt).join("at-spi").join("bus");
+    [sock, alt].iter().any(|p| std::os::unix::net::UnixStream::connect(p).is_ok())
+}
+
 fn main() -> glib::ExitCode {
     // `kestrel --features` lists WebKit's feature flags (WebGPU etc.) and exits.
     let args: Vec<String> = std::env::args().collect();
@@ -101,6 +108,11 @@ fn main() -> glib::ExitCode {
     // cross-origin isolated have it taken away again by engine::SAB_GUARD.
     if settings::get().shared_array_buffer {
         unsafe { std::env::set_var("JSC_useSharedArrayBuffer", "1") };
+    }
+    // With no reachable accessibility bus the AT-SPI bridge can crash inside WebKit when
+    // views go away; nothing could be listening anyway, so skip the bridge then.
+    if std::env::var_os("NO_AT_BRIDGE").is_none() && !a11y_bus_reachable() {
+        unsafe { std::env::set_var("NO_AT_BRIDGE", "1") };
     }
     glib::set_prgname(Some("kestrel"));
     glib::set_application_name("Kestrel");
