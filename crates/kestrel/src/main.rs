@@ -1,0 +1,170 @@
+//! Kestrel: a light, private, keyboard-friendly browser on WebKitGTK.
+
+mod blocker;
+mod browser;
+mod commands;
+mod db;
+mod downloads;
+mod engine;
+mod features;
+mod internal;
+mod keys;
+mod session;
+mod settings;
+mod tab;
+mod theme;
+mod wk;
+
+use gtk::gio;
+use gtk::glib;
+use gtk::prelude::*;
+#[allow(unused_imports)]
+use wk::*;
+
+fn open_uris(uris: &[String], private: bool) {
+    let win = if private {
+        browser::BrowserWindow::new(true)
+    } else {
+        match browser::active_window().filter(|w| !w.private) {
+            Some(w) => w,
+            None => browser::BrowserWindow::new(false),
+        }
+    };
+    for (i, u) in uris.iter().enumerate() {
+        let uri = browser::resolve_input(u);
+        win.new_tab(&uri, i == 0);
+    }
+    win.win.present();
+}
+
+fn discard_timer() {
+    glib::timeout_add_seconds_local(60, || {
+        let mins = settings::get().discard_after_min;
+        if mins == 0 {
+            return glib::ControlFlow::Continue;
+        }
+        let limit = std::time::Duration::from_secs(mins as u64 * 60);
+        for w in browser::windows() {
+            let current = w.current();
+            for t in w.tabs.borrow().iter() {
+                let is_current = current.as_ref().is_some_and(|c| std::rc::Rc::ptr_eq(c, t));
+                if !is_current && !t.pinned.get() && t.view().is_some() && t.last_active.get().elapsed() > limit {
+                    if t.view().is_some_and(|v| !v.is_playing_audio()) {
+                        t.discard();
+                    }
+                }
+            }
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+fn app_actions(app: &gtk::Application) {
+    let open_file = gio::SimpleAction::new("open-file", Some(glib::VariantTy::STRING));
+    open_file.connect_activate(|_, p| {
+        if let Some(path) = p.and_then(|v| v.str().map(String::from)) {
+            downloads::open_path(&path, false);
+        }
+    });
+    app.add_action(&open_file);
+    let show_file = gio::SimpleAction::new("show-file", Some(glib::VariantTy::STRING));
+    show_file.connect_activate(|_, p| {
+        if let Some(path) = p.and_then(|v| v.str().map(String::from)) {
+            downloads::open_path(&path, true);
+        }
+    });
+    app.add_action(&show_file);
+}
+
+fn main() -> glib::ExitCode {
+    // `kestrel --features` lists WebKit's feature flags (WebGPU etc.) and exits.
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--features") {
+        gtk::init().expect("gtk");
+        for f in engine::all_feature_ids() {
+            println!("{f}");
+        }
+        return glib::ExitCode::SUCCESS;
+    }
+    // NVIDIA's proprietary driver can blank WebKit's DMA-BUF renderer under Wayland.
+    if std::path::Path::new("/proc/driver/nvidia/version").exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
+
+    glib::set_prgname(Some("kestrel"));
+    glib::set_application_name("Kestrel");
+    let app = gtk::Application::new(Some(theme::APP_ID), gio::ApplicationFlags::HANDLES_COMMAND_LINE);
+    app.add_main_option("private", glib::Char::from(b'p'), glib::OptionFlags::NONE, glib::OptionArg::None, "Open a private window", None);
+    app.add_main_option("new-window", glib::Char::from(b'w'), glib::OptionFlags::NONE, glib::OptionArg::None, "Open a new window", None);
+
+    app.connect_startup(|app| {
+        browser::set_app(app);
+        db::open();
+        theme::apply();
+        theme::watch();
+        blocker::init();
+        app_actions(app);
+        session::start_autosave();
+        discard_timer();
+        theme::on_change(internal::refresh_internal_pages);
+    });
+
+    app.connect_command_line(|app, cl| {
+        let opts = cl.options_dict();
+        let private = opts.contains("private");
+        let new_window = opts.contains("new-window");
+        let uris: Vec<String> = cl
+            .arguments()
+            .iter()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .filter(|a| !a.starts_with('-'))
+            .map(|a| {
+                // Relative file paths from the command line.
+                let p = std::path::Path::new(&a);
+                if !a.contains("://") && p.exists() {
+                    let abs = cl.cwd().map(|c| c.join(p)).unwrap_or_else(|| p.to_path_buf());
+                    format!("file://{}", abs.to_string_lossy())
+                } else {
+                    a
+                }
+            })
+            .collect();
+        let first_run = browser::windows().is_empty();
+        if private {
+            open_uris(&if uris.is_empty() { vec!["kestrel://newtab".into()] } else { uris }, true);
+        } else if first_run {
+            let restored = settings::get().restore_session && session::restore();
+            if !uris.is_empty() {
+                open_uris(&uris, false);
+            } else if !restored {
+                let w = browser::BrowserWindow::new(false);
+                w.new_tab(&settings::get().homepage, true);
+            }
+        } else if new_window {
+            let w = browser::BrowserWindow::new(false);
+            if uris.is_empty() {
+                w.new_tab(&settings::get().homepage, true);
+            } else {
+                for (i, u) in uris.iter().enumerate() {
+                    w.new_tab(&browser::resolve_input(u), i == 0);
+                }
+            }
+        } else if uris.is_empty() {
+            let w = browser::BrowserWindow::new(false);
+            w.new_tab(&settings::get().homepage, true);
+        } else {
+            open_uris(&uris, false);
+        }
+        app.activate();
+        glib::ExitCode::SUCCESS
+    });
+
+    app.connect_activate(|_| {});
+
+    app.connect_shutdown(|_| {
+        session::save_now();
+    });
+
+    app.run()
+}

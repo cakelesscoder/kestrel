@@ -1,0 +1,37 @@
+<div class=wrap>
+  <h1>History</h1>
+  <div class=sub>Everything is stored on this computer only. Private windows aren't recorded.</div>
+  <div class=toolbar><input class="search grow" id=q placeholder="Search history" autofocus><button id=clear class=danger>Clear…</button></div>
+  <div id=clearbox hidden class=card style="padding:14px;margin-bottom:16px">
+    Clear history from <select id=since><option value=3600>the last hour</option><option value=86400>today</option><option value=604800>the last week</option><option value=0>all time</option></select>
+    <button class="primary" id=doclear>Clear</button>
+  </div>
+  <div id=list></div>
+  <div class=empty id=more hidden><button id=moreb>Load more</button></div>
+</div>
+<script>
+let offset = 0, q = '';
+const day = (ts) => { const d = new Date(ts * 1000), t = new Date(); const y = new Date(t - 864e5); if (d.toDateString() === t.toDateString()) return 'Today'; if (d.toDateString() === y.toDateString()) return 'Yesterday'; return d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); };
+let lastDay = '';
+const load = async (reset) => {
+  if (reset) { offset = 0; lastDay = ''; K.$('#list').innerHTML = ''; }
+  const items = await K.call('history.list', { q, offset, limit: 150 });
+  offset += items.length;
+  let html = '';
+  for (const h of items) {
+    const d = day(h.last);
+    if (d !== lastDay) { if (lastDay) html += '</div>'; html += `<h2>${d}</h2><div class=card>`; lastDay = d; }
+    html += `<div class=row>${K.icon(h.url)}<a class=grow href="#" data-url="${K.esc(h.url)}"><div class=t style="color:var(--fg)">${K.esc(h.title || K.host(h.url))}</div><div class=u>${K.esc(h.url)}</div></a><span class=muted style="font-size:12px">${new Date(h.last * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span><button class=ghost title="Remove" data-del="${K.esc(h.url)}">✕</button></div>`;
+  }
+  if (html) html += '</div>';
+  K.$('#list').insertAdjacentHTML('beforeend', html);
+  K.$('#more').hidden = items.length < 150;
+  if (!offset) K.$('#list').innerHTML = `<div class=empty>${q ? 'Nothing matches.' : 'No history yet.'}</div>`;
+};
+K.$('#q').addEventListener('input', K.debounce((e) => { q = e.target.value; load(true); }));
+K.$('#moreb').onclick = () => load(false);
+K.$('#list').addEventListener('click', async (e) => { const b = e.target.closest('[data-del]'); if (!b) return; await K.call('history.delete', { url: b.dataset.del }); b.closest('.row').remove(); });
+K.$('#clear').onclick = () => { K.$('#clearbox').hidden = !K.$('#clearbox').hidden; };
+K.$('#doclear').onclick = async () => { const s = +K.$('#since').value; await K.call('history.clear', { since: s ? Math.floor(Date.now() / 1000) - s : 0 }); K.toast('History cleared'); load(true); K.$('#clearbox').hidden = true; };
+load(true);
+</script>

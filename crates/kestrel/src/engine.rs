@@ -1,0 +1,305 @@
+//! WebKit setup: the persistent and private web contexts (network, storage, cookies, ITP),
+//! per-view settings, and the user content managers each tab gets.
+
+use gtk::prelude::*;
+use crate::settings;
+use std::cell::RefCell;
+#[allow(unused_imports)]
+use crate::wk::*;
+use webkit2gtk::{
+    AutoplayPolicy, CacheModel, CookieAcceptPolicy, CookiePersistentStorage, HardwareAccelerationPolicy, Settings as WkSettings,
+    UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime, WebContext, WebsiteDataManager,
+    WebsitePolicies,
+};
+
+pub const WORLD: &str = "kestrel";
+pub const PAGE_JS: &str = include_str!("js/kestrel.js");
+
+thread_local! {
+    static NORMAL: RefCell<Option<WebContext>> = const { RefCell::new(None) };
+    static PRIVATE: RefCell<Option<WebContext>> = const { RefCell::new(None) };
+}
+
+pub fn context(private: bool) -> WebContext {
+    let cell = if private { &PRIVATE } else { &NORMAL };
+    cell.with(|c| {
+        c.borrow_mut()
+            .get_or_insert_with(|| {
+                let ctx = make_context(private);
+                configure(&ctx);
+                ctx
+            })
+            .clone()
+    })
+}
+
+fn make_context(private: bool) -> WebContext {
+    if private {
+        return WebContext::new_ephemeral();
+    }
+    let data = settings::data_dir().join("web");
+    let cache = settings::cache_dir().join("web");
+    let dm = WebsiteDataManager::builder()
+        .base_data_directory(data.to_string_lossy().as_ref())
+        .base_cache_directory(cache.to_string_lossy().as_ref())
+        .build();
+    let ctx = WebContext::builder().website_data_manager(&dm).build();
+    if let Some(cm) = dm.cookie_manager() {
+        cm.set_persistent_storage(data.join("cookies.sqlite").to_string_lossy().as_ref(), CookiePersistentStorage::Sqlite);
+    }
+    ctx.set_favicon_database_directory(Some(&settings::cache_dir().join("icons").to_string_lossy()));
+    ctx
+}
+
+fn configure(ctx: &WebContext) {
+    let s = settings::get();
+    ctx.set_cache_model(CacheModel::WebBrowser);
+    apply_context_settings(ctx);
+    ctx.set_spell_checking_enabled(s.spellcheck);
+    crate::internal::register(ctx);
+    ctx.connect_download_started(|_, dl| crate::downloads::started(dl));
+}
+
+/// Settings that live on the context / data manager (re-run when the user changes them).
+pub fn apply_context_settings(ctx: &WebContext) {
+    let s = settings::get();
+    if let Some(dm) = ctx.website_data_manager() {
+        dm.set_itp_enabled(s.itp);
+        if let Some(cm) = dm.cookie_manager() {
+            cm.set_accept_policy(if s.block_third_party_cookies { CookieAcceptPolicy::NoThirdParty } else { CookieAcceptPolicy::Always });
+        }
+    }
+    let langs: Vec<&str> = s.languages.iter().map(String::as_str).collect();
+    if !langs.is_empty() {
+        ctx.set_preferred_languages(&langs);
+        let spell: Vec<String> = s.languages.iter().filter(|l| l.contains('-') || l.len() == 2).map(|l| l.replace('-', "_")).collect();
+        let spell: Vec<&str> = spell.iter().map(String::as_str).collect();
+        ctx.set_spell_checking_languages(&spell);
+    }
+    ctx.set_spell_checking_enabled(s.spellcheck);
+}
+
+pub fn apply_all_contexts() {
+    for cell in [&NORMAL, &PRIVATE] {
+        cell.with(|c| {
+            if let Some(ctx) = c.borrow().as_ref() {
+                apply_context_settings(ctx);
+            }
+        });
+    }
+}
+
+/// WebKit settings for a view on `host` (site overrides applied).
+pub fn view_settings(host: &str) -> WkSettings {
+    let ws = WkSettings::new();
+    apply_view_settings(&ws, host);
+    ws
+}
+
+pub fn apply_view_settings(ws: &WkSettings, host: &str) {
+    let s = settings::get();
+    let site = |k: &str| crate::db::site_get(host, k);
+    let flag = |k: &str, default: bool| site(k).map(|v| v == "1" || v == "true").unwrap_or(default);
+    ws.set_enable_javascript(flag("javascript", s.javascript));
+    ws.set_enable_developer_extras(s.developer_tools);
+    ws.set_enable_smooth_scrolling(s.smooth_scrolling);
+    ws.set_enable_webrtc(flag("webrtc", s.webrtc));
+    ws.set_enable_media_stream(true);
+    ws.set_enable_mediasource(true);
+    ws.set_enable_encrypted_media(false);
+    ws.set_enable_dns_prefetching(false);
+    ws.set_enable_page_cache(true);
+    ws.set_enable_back_forward_navigation_gestures(true);
+    ws.set_javascript_can_open_windows_automatically(false);
+    ws.set_javascript_can_access_clipboard(false);
+    ws.set_enable_write_console_messages_to_stdout(false);
+    ws.set_media_playback_requires_user_gesture(s.autoplay == "block");
+    ws.set_default_charset("utf-8");
+    ws.set_hardware_acceleration_policy(match s.hardware_acceleration.as_str() {
+        "never" => HardwareAccelerationPolicy::Never,
+        _ => HardwareAccelerationPolicy::Always,
+    });
+    apply_features(ws);
+    let ua = site("user_agent").unwrap_or(s.user_agent.clone());
+    if ua.is_empty() {
+        ws.set_user_agent(None);
+    } else {
+        ws.set_user_agent(Some(&ua));
+    }
+}
+
+pub fn website_policies(host: &str) -> WebsitePolicies {
+    let s = settings::get();
+    let mode = crate::db::site_get(host, "autoplay").unwrap_or(s.autoplay);
+    let policy = match mode.as_str() {
+        "allow" => AutoplayPolicy::Allow,
+        "block" => AutoplayPolicy::Deny,
+        _ => AutoplayPolicy::AllowWithoutSound,
+    };
+    WebsitePolicies::builder().autoplay(policy).build()
+}
+
+/// A fresh content manager for one tab, with Kestrel's page helper and message channel.
+pub fn content_manager() -> UserContentManager {
+    let ucm = UserContentManager::new();
+    ucm.register_script_message_handler_in_world("kestrel", WORLD);
+    // Internal pages talk to the browser through a main-world handler; the browser only
+    // answers when the sending view is showing a kestrel:// page.
+    ucm.register_script_message_handler("kestrelInternal");
+    ucm.add_script(&UserScript::for_world(
+        PAGE_JS,
+        UserContentInjectedFrames::AllFrames,
+        UserScriptInjectionTime::Start,
+        WORLD,
+        &[],
+        &[],
+    ));
+    crate::blocker::attach(&ucm);
+    ucm
+}
+
+/// Host part of a URL ("" when none).
+pub fn host_of(uri: &str) -> String {
+    url::Url::parse(uri).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string())).unwrap_or_default()
+}
+
+// ---------- raw WebKit calls the safe bindings don't cover ----------
+
+mod ffi {
+    use std::os::raw::{c_char, c_int, c_uint};
+    #[repr(C)]
+    pub struct FeatureList {
+        _p: [u8; 0],
+    }
+    #[repr(C)]
+    pub struct Feature {
+        _p: [u8; 0],
+    }
+    unsafe extern "C" {
+        pub fn webkit_settings_get_all_features() -> *mut FeatureList;
+        pub fn webkit_feature_list_get_length(l: *mut FeatureList) -> usize;
+        pub fn webkit_feature_list_get(l: *mut FeatureList, i: usize) -> *mut Feature;
+        pub fn webkit_feature_list_unref(l: *mut FeatureList);
+        pub fn webkit_feature_get_identifier(f: *mut Feature) -> *const c_char;
+        pub fn webkit_feature_get_name(f: *mut Feature) -> *const c_char;
+        pub fn webkit_feature_get_category(f: *mut Feature) -> *const c_char;
+        pub fn webkit_feature_get_status(f: *mut Feature) -> c_int;
+        pub fn webkit_feature_get_default_value(f: *mut Feature) -> c_int;
+        pub fn webkit_settings_set_feature_enabled(s: *mut webkit2gtk_sys::WebKitSettings, f: *mut Feature, enabled: c_int);
+        pub fn webkit_settings_get_feature_enabled(s: *mut webkit2gtk_sys::WebKitSettings, f: *mut Feature) -> c_int;
+    }
+    pub type _U = c_uint;
+}
+
+fn cstr(p: *const std::os::raw::c_char) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned()
+}
+
+/// Features worth showing in Settings → Engine (the full list is ~300 flags).
+const SHOWN_FEATURES: &[&str] = &[
+    "WebGPU", "WebGPUEnabled", "WebXR", "WebXREnabled", "WebCodecs", "WebCodecsVideoEnabled", "WebCodecsAudioEnabled", "WebAuthn",
+    "WebAuthenticationEnabled", "WebTransport", "WebTransportEnabled", "GamepadsEnabled", "Gamepads", "OffscreenCanvasEnabled",
+    "WebAssemblyEnabled", "ScreenWakeLockAPIEnabled", "ViewTransitionsEnabled", "CSSAnchorPositioning", "LazyImageLoadingEnabled",
+    "WebGLEnabled", "WebGL2Enabled", "AcceleratedCompositing", "MediaSessionEnabled", "PictureInPictureAPIEnabled",
+];
+
+fn with_features<T>(f: impl FnOnce(&[(*mut ffi::Feature, String)]) -> T) -> T {
+    unsafe {
+        let list = ffi::webkit_settings_get_all_features();
+        let n = ffi::webkit_feature_list_get_length(list);
+        let items: Vec<_> = (0..n)
+            .map(|i| {
+                let f = ffi::webkit_feature_list_get(list, i);
+                (f, cstr(ffi::webkit_feature_get_identifier(f)))
+            })
+            .collect();
+        let r = f(&items);
+        ffi::webkit_feature_list_unref(list);
+        r
+    }
+}
+
+/// Apply the user's feature switches (e.g. WebGPU) to a view's settings.
+pub fn apply_features(ws: &WkSettings) {
+    let wanted = settings::get().features;
+    if wanted.is_empty() {
+        return;
+    }
+    use gtk::glib::translate::ToGlibPtr;
+    let raw: *mut webkit2gtk_sys::WebKitSettings = ws.to_glib_none().0;
+    with_features(|items| {
+        for (f, id) in items {
+            if let Some(on) = wanted.get(id) {
+                unsafe { ffi::webkit_settings_set_feature_enabled(raw, *f, *on as i32) };
+            }
+        }
+    });
+}
+
+pub fn set_feature(id: &str, enabled: bool) {
+    let id = id.to_string();
+    settings::update(|s| {
+        s.features.insert(id.clone(), enabled);
+    });
+}
+
+pub fn features_json() -> serde_json::Value {
+    let wanted = settings::get().features;
+    let probe = WkSettings::new();
+    use gtk::glib::translate::ToGlibPtr;
+    let raw: *mut webkit2gtk_sys::WebKitSettings = probe.to_glib_none().0;
+    with_features(|items| {
+        let mut out = Vec::new();
+        for (f, id) in items {
+            let status = unsafe { ffi::webkit_feature_get_status(*f) };
+            // 0 embedder, 1 unstable, 2 internal, 3 developer, 4 testable, 5 preview, 6 stable, 7 mature…
+            let interesting = SHOWN_FEATURES.contains(&id.as_str()) || wanted.contains_key(id) || id.to_lowercase().contains("webgpu");
+            if !interesting {
+                continue;
+            }
+            let default = unsafe { ffi::webkit_feature_get_default_value(*f) } != 0;
+            let on = wanted.get(id).copied().unwrap_or(unsafe { ffi::webkit_settings_get_feature_enabled(raw, *f) } != 0);
+            out.push(serde_json::json!({
+                "id": id, "name": cstr(unsafe { ffi::webkit_feature_get_name(*f) }),
+                "category": cstr(unsafe { ffi::webkit_feature_get_category(*f) }),
+                "status": status, "default": default, "enabled": on,
+            }));
+        }
+        serde_json::Value::Array(out)
+    })
+}
+
+/// All feature identifiers (for `kestrel --features`).
+pub fn all_feature_ids() -> Vec<String> {
+    with_features(|items| items.iter().map(|(_, id)| id.clone()).collect())
+}
+
+pub fn clear_website_data(dm: &WebsiteDataManager, types: webkit2gtk::WebsiteDataTypes, timespan_us: i64) {
+    use gtk::glib::translate::{IntoGlib, ToGlibPtr};
+    unsafe {
+        webkit2gtk_sys::webkit_website_data_manager_clear(
+            dm.to_glib_none().0,
+            types.into_glib(),
+            timespan_us,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        );
+    }
+}
+
+pub fn remove_website_data(dm: &WebsiteDataManager, types: webkit2gtk::WebsiteDataTypes, items: &[webkit2gtk::WebsiteData]) {
+    use gtk::glib::translate::{IntoGlib, ToGlibPtr};
+    unsafe {
+        let mut list: *mut gtk::glib::ffi::GList = std::ptr::null_mut();
+        for it in items {
+            let p: *mut webkit2gtk_sys::WebKitWebsiteData = it.to_glib_none().0;
+            list = gtk::glib::ffi::g_list_prepend(list, p as *mut _);
+        }
+        webkit2gtk_sys::webkit_website_data_manager_remove(dm.to_glib_none().0, types.into_glib(), list, std::ptr::null_mut(), None, std::ptr::null_mut());
+        gtk::glib::ffi::g_list_free(list);
+    }
+}

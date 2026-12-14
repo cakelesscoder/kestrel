@@ -1,0 +1,59 @@
+<style>
+.layout{display:grid;grid-template-columns:210px 1fr;gap:22px;margin-top:18px}
+.folders .f{padding:7px 12px;border-radius:9px;cursor:pointer;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.folders .f:hover{background:var(--surface2);color:var(--fg)}
+.folders .f.on{background:var(--accent-soft);color:var(--accent)}
+.edit{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 12px 14px 52px}
+.edit input{width:100%}
+</style>
+<div class=wrap>
+  <h1>Bookmarks</h1>
+  <div class=sub>Give a bookmark a <b>keyword</b> to open it by typing that word in the address bar. Put <code>%s</code> in its address to make it a search shortcut.</div>
+  <div class=toolbar>
+    <input class="search grow" id=q placeholder="Search bookmarks" autofocus>
+    <select id=imp><option value="">Import…</option><option value=firefox>From Firefox</option><option value=librewolf>From LibreWolf</option><option value=zen>From Zen</option><option value=chromium>From Chromium</option><option value=chrome>From Chrome</option><option value=brave>From Brave</option><option value=vivaldi>From Vivaldi</option><option value=file>From an HTML file…</option></select>
+    <button id=exp>Export</button>
+    <input type=file id=file accept=".html,.htm" hidden>
+  </div>
+  <div class=layout><div class=folders id=folders></div><div id=list></div></div>
+</div>
+<script>
+let all = [], folder = null, q = '';
+const render = () => {
+  const folders = [...new Set(all.map((b) => b.folder))].sort((a, b) => a.localeCompare(b));
+  K.$('#folders').innerHTML = `<div class="f ${folder === null ? 'on' : ''}" data-f="">All bookmarks <span class=muted>${all.length}</span></div>` +
+    folders.map((f) => `<div class="f ${folder === f ? 'on' : ''}" data-f="${K.esc(f)}" data-real=1 style="padding-left:${12 + (f.split('/').length - 1) * 12}px">${f ? K.esc(f.split('/').pop()) : '<i>Unsorted</i>'}</div>`).join('');
+  const ql = q.toLowerCase();
+  const items = all.filter((b) => (folder === null || b.folder === folder) && (!ql || (b.title + ' ' + b.url + ' ' + b.keyword + ' ' + b.folder).toLowerCase().includes(ql)));
+  K.$('#list').innerHTML = items.length ? `<div class=card>${items.map((b) => `
+    <div data-id=${b.id}><div class=row>${K.icon(b.url)}<a class=grow href="#" data-url="${K.esc(b.url)}"><div class=t style="color:var(--fg)">${K.esc(b.title || b.url)}</div><div class=u>${K.esc(b.url)}</div></a>
+    ${b.keyword ? `<span class=pill>${K.esc(b.keyword)}</span>` : ''}${folder === null && b.folder ? `<span class=muted style="font-size:12px">${K.esc(b.folder)}</span>` : ''}
+    <button class=ghost data-edit>Edit</button><button class="ghost danger" data-del>✕</button></div></div>`).join('')}</div>` : `<div class=empty>${all.length ? 'Nothing here.' : 'No bookmarks yet — press Ctrl+D on any page, or import them.'}</div>`;
+};
+const load = async () => { all = await K.call('bookmarks.list'); render(); };
+K.$('#q').addEventListener('input', (e) => { q = e.target.value; render(); });
+K.$('#folders').addEventListener('click', (e) => { const f = e.target.closest('.f'); if (!f) return; folder = f.dataset.real ? f.dataset.f : null; render(); });
+K.$('#list').addEventListener('click', async (e) => {
+  const wrap = e.target.closest('[data-id]'); if (!wrap) return;
+  const id = +wrap.dataset.id, b = all.find((x) => x.id === id);
+  if (e.target.closest('[data-del]')) { await K.call('bookmarks.delete', { id }); all = all.filter((x) => x.id !== id); render(); K.toast('Bookmark removed'); }
+  if (e.target.closest('[data-edit]')) {
+    if (wrap.querySelector('.edit')) { wrap.querySelector('.edit').remove(); return; }
+    wrap.insertAdjacentHTML('beforeend', `<div class=edit><input data-k=title placeholder=Name value="${K.esc(b.title)}"><input data-k=url placeholder=Address value="${K.esc(b.url)}"><input data-k=folder placeholder="Folder (a/b)" value="${K.esc(b.folder)}"><input data-k=keyword placeholder=Keyword value="${K.esc(b.keyword)}"><div></div><div style="text-align:right"><button class=primary data-save>Save</button></div></div>`);
+  }
+  if (e.target.closest('[data-save]')) {
+    const v = (k) => wrap.querySelector(`[data-k=${k}]`).value;
+    await K.call('bookmarks.update', { id, title: v('title'), url: v('url'), folder: v('folder'), keyword: v('keyword') });
+    load(); K.toast('Saved');
+  }
+});
+K.$('#imp').onchange = async (e) => {
+  const v = e.target.value; e.target.value = '';
+  if (v === 'file') { K.$('#file').click(); return; }
+  if (!v) return;
+  try { const n = await K.call('bookmarks.importBrowser', { browser: v }); K.toast(`Imported ${n} bookmarks`); load(); } catch (err) { K.toast(err.message); }
+};
+K.$('#file').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const n = await K.call('bookmarks.import', { html: await f.text() }); K.toast(`Imported ${n} bookmarks`); load(); };
+K.$('#exp').onclick = async () => K.download('kestrel-bookmarks.html', await K.call('bookmarks.export'), 'text/html');
+load();
+</script>

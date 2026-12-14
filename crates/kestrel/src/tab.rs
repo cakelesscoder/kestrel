@@ -1,0 +1,969 @@
+//! One tab: its WebView (or nothing, while discarded), its label in the tab strip, the hover
+//! link status, infobars (permissions, save password…), and everything WebKit signals.
+
+use crate::browser::BrowserWindow;
+use crate::{db, engine, settings};
+use gtk::glib;
+use gtk::prelude::*;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::time::Instant;
+#[allow(unused_imports)]
+use crate::wk::*;
+use webkit2gtk::{
+    LoadEvent, NavigationPolicyDecision, PermissionRequest, PolicyDecisionType, ResponsePolicyDecision, UserContentManager, WebView,
+    WebViewSessionState,
+};
+
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub struct Discarded {
+    pub uri: String,
+    pub title: String,
+    pub session: Option<glib::Bytes>,
+}
+
+pub struct Tab {
+    pub id: u64,
+    pub private: bool,
+    pub win: RefCell<Weak<BrowserWindow>>,
+    pub root: gtk::Box,
+    infobars: gtk::Box,
+    content: gtk::Box,
+    status: gtk::Label,
+    badge: gtk::Label,
+    pub label: gtk::EventBox,
+    label_box: gtk::Box,
+    icon: gtk::Image,
+    audio: gtk::Image,
+    title_label: gtk::Label,
+    close: gtk::Button,
+    view: RefCell<Option<WebView>>,
+    ucm: RefCell<Option<UserContentManager>>,
+    pub discarded: RefCell<Option<Discarded>>,
+    pub pinned: Cell<bool>,
+    pub last_active: Cell<Instant>,
+    pub insert: Cell<bool>,
+    pub passthrough: Cell<bool>,
+    pub hinting: Cell<bool>,
+    pub typed: Cell<bool>,
+    pub settings_host: RefCell<String>,
+    pub upgraded: RefCell<Option<String>>,
+    pub translated: Cell<bool>,
+    pub reader: Cell<bool>,
+    pub reader_pending: Cell<bool>,
+    pub blocker_off: Cell<bool>,
+}
+
+pub type Action = (String, bool, Box<dyn Fn()>);
+
+impl Tab {
+    pub fn new(win: &Rc<BrowserWindow>, private: bool) -> Rc<Tab> {
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.style_context().add_class("page");
+        let infobars = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let overlay = gtk::Overlay::new();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.set_vexpand(true);
+        content.set_hexpand(true);
+        overlay.add(&content);
+        let status = gtk::Label::new(None);
+        status.style_context().add_class("statuslabel");
+        status.set_halign(gtk::Align::Start);
+        status.set_valign(gtk::Align::End);
+        status.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        status.set_max_width_chars(90);
+        status.set_no_show_all(true);
+        overlay.add_overlay(&status);
+        overlay.set_overlay_pass_through(&status, true);
+        let badge = gtk::Label::new(None);
+        badge.style_context().add_class("modebadge");
+        badge.set_halign(gtk::Align::End);
+        badge.set_valign(gtk::Align::End);
+        badge.set_no_show_all(true);
+        overlay.add_overlay(&badge);
+        overlay.set_overlay_pass_through(&badge, true);
+        root.pack_start(&infobars, false, false, 0);
+        root.pack_start(&overlay, true, true, 0);
+
+        let label_box = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+        let icon = gtk::Image::from_icon_name(Some("text-html-symbolic"), gtk::IconSize::Menu);
+        icon.set_pixel_size(16);
+        let audio = gtk::Image::from_icon_name(Some("audio-volume-high-symbolic"), gtk::IconSize::Menu);
+        audio.style_context().add_class("tab-audio");
+        audio.set_no_show_all(true);
+        let title_label = gtk::Label::new(Some("New Tab"));
+        title_label.style_context().add_class("tab-title");
+        title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        title_label.set_xalign(0.0);
+        let close = gtk::Button::from_icon_name(Some("window-close-symbolic"), gtk::IconSize::Menu);
+        close.set_relief(gtk::ReliefStyle::None);
+        close.set_focus_on_click(false);
+        close.set_tooltip_text(Some("Close tab (Ctrl+W)"));
+        label_box.pack_start(&icon, false, false, 0);
+        label_box.pack_start(&audio, false, false, 0);
+        label_box.pack_start(&title_label, true, true, 0);
+        label_box.set_hexpand(false);
+        label_box.pack_start(&close, false, false, 0);
+        let label = gtk::EventBox::new();
+        label.set_visible_window(false);
+        label.add(&label_box);
+        label.show_all();
+
+        let tab = Rc::new(Tab {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            private,
+            win: RefCell::new(Rc::downgrade(win)),
+            root,
+            infobars,
+            content,
+            status,
+            badge,
+            label,
+            label_box,
+            icon,
+            audio,
+            title_label,
+            close,
+            view: RefCell::new(None),
+            ucm: RefCell::new(None),
+            discarded: RefCell::new(None),
+            pinned: Cell::new(false),
+            last_active: Cell::new(Instant::now()),
+            insert: Cell::new(false),
+            passthrough: Cell::new(false),
+            hinting: Cell::new(false),
+            typed: Cell::new(false),
+            settings_host: RefCell::new(String::new()),
+            upgraded: RefCell::new(None),
+            translated: Cell::new(false),
+            reader: Cell::new(false),
+            reader_pending: Cell::new(false),
+            blocker_off: Cell::new(false),
+        });
+        tab.set_tab_layout(&settings::get().tab_position);
+
+        let weak = Rc::downgrade(&tab);
+        tab.close.connect_clicked(move |_| {
+            if let Some(t) = weak.upgrade() {
+                if let Some(w) = t.window() {
+                    w.close_tab(&t);
+                }
+            }
+        });
+        let weak = Rc::downgrade(&tab);
+        tab.label.connect_button_press_event(move |_, ev| {
+            if ev.button() == 2 {
+                if let Some(t) = weak.upgrade() {
+                    if let Some(w) = t.window() {
+                        w.close_tab(&t);
+                    }
+                }
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        tab.root.show_all();
+        tab
+    }
+
+    pub fn window(&self) -> Option<Rc<BrowserWindow>> {
+        self.win.borrow().upgrade()
+    }
+
+    pub fn set_tab_layout(&self, position: &str) {
+        if position == "left" {
+            self.title_label.set_width_chars(22);
+            self.title_label.set_max_width_chars(22);
+        } else {
+            self.title_label.set_width_chars(16);
+            self.title_label.set_max_width_chars(16);
+        }
+    }
+
+    pub fn view(&self) -> Option<WebView> {
+        self.view.borrow().clone()
+    }
+
+    pub fn ucm(&self) -> Option<UserContentManager> {
+        self.ucm.borrow().clone()
+    }
+
+    pub fn uri(&self) -> String {
+        if let Some(d) = self.discarded.borrow().as_ref() {
+            return d.uri.clone();
+        }
+        self.view().and_then(|v| v.uri()).map(|u| u.to_string()).unwrap_or_default()
+    }
+
+    pub fn title(&self) -> String {
+        if let Some(d) = self.discarded.borrow().as_ref() {
+            return d.title.clone();
+        }
+        let t = self.view().and_then(|v| v.title()).map(|t| t.to_string()).unwrap_or_default();
+        if t.is_empty() { display_uri(&self.uri()) } else { t }
+    }
+
+    pub fn host(&self) -> String {
+        engine::host_of(&self.uri())
+    }
+
+    // ---------- view lifecycle ----------
+
+    /// Create the WebView (optionally related to an opener, for window.open).
+    pub fn ensure_view(self: &Rc<Self>, related: Option<&WebView>) -> WebView {
+        if let Some(v) = self.view() {
+            return v;
+        }
+        let ucm = engine::content_manager();
+        let host = String::new();
+        let ctx = engine::context(self.private);
+        let mut b = WebView::builder().user_content_manager(&ucm).settings(&engine::view_settings(&host)).website_policies(&engine::website_policies(&host));
+        b = match related {
+            Some(r) => b.related_view(r),
+            None => b.web_context(&ctx),
+        };
+        let view = b.build();
+        view.set_vexpand(true);
+        view.set_hexpand(true);
+        view.set_zoom_level(settings::get().default_zoom);
+        *self.view.borrow_mut() = Some(view.clone());
+        *self.ucm.borrow_mut() = Some(ucm.clone());
+        self.content.pack_start(&view, true, true, 0);
+        view.show();
+        self.connect_view(&view, &ucm);
+        self.label.style_context().remove_class("tab-discarded");
+        view
+    }
+
+    pub fn load(self: &Rc<Self>, uri: &str) {
+        let view = self.ensure_view(None);
+        *self.discarded.borrow_mut() = None;
+        view.load_uri(uri);
+    }
+
+    /// Bring a discarded tab back.
+    pub fn restore(self: &Rc<Self>) {
+        let Some(d) = self.discarded.borrow_mut().take() else { return };
+        let view = self.ensure_view(None);
+        if let Some(bytes) = d.session {
+            let state = WebViewSessionState::new(&bytes);
+            view.restore_session_state(&state);
+            if let Some(item) = view.back_forward_list().and_then(|l| l.current_item()) {
+                view.go_to_back_forward_list_item(&item);
+                return;
+            }
+        }
+        if !d.uri.is_empty() {
+            view.load_uri(&d.uri);
+        }
+    }
+
+    /// Unload the page to free memory; it comes back (with history) when selected.
+    pub fn discard(&self) {
+        let Some(view) = self.view() else { return };
+        if view.is_playing_audio() || self.pinned.get() && false {
+            return;
+        }
+        let d = Discarded {
+            uri: view.uri().map(|u| u.to_string()).unwrap_or_default(),
+            title: self.title(),
+            session: view.session_state().and_then(|s| s.serialize()),
+        };
+        *self.discarded.borrow_mut() = Some(d);
+        *self.view.borrow_mut() = None;
+        *self.ucm.borrow_mut() = None;
+        self.content.remove(&view);
+        // Dropping our reference lets WebKit tear the view (and possibly its process) down.
+        unsafe { view.destroy() };
+        self.label.style_context().add_class("tab-discarded");
+        self.audio.hide();
+    }
+
+    pub fn set_lazy(&self, uri: &str, title: &str, session: Option<glib::Bytes>) {
+        *self.discarded.borrow_mut() = Some(Discarded { uri: uri.into(), title: title.into(), session });
+        self.title_label.set_text(if title.is_empty() { uri } else { title });
+        self.label.set_tooltip_text(Some(title));
+        self.label.style_context().add_class("tab-discarded");
+    }
+
+    pub fn session_bytes(&self) -> Option<glib::Bytes> {
+        if let Some(d) = self.discarded.borrow().as_ref() {
+            return d.session.clone();
+        }
+        self.view().and_then(|v| v.session_state()).and_then(|s| s.serialize())
+    }
+
+    pub fn set_pinned(&self, pinned: bool) {
+        self.pinned.set(pinned);
+        let sc = self.label.style_context();
+        if pinned {
+            sc.add_class("tab-pinned");
+            self.close.hide();
+            self.title_label.hide();
+        } else {
+            sc.remove_class("tab-pinned");
+            self.close.show();
+            self.title_label.show();
+        }
+    }
+
+    pub fn set_title_text(&self, title: &str) {
+        self.title_label.set_text(title);
+        self.label.set_tooltip_text(Some(title));
+    }
+
+    // ---------- page-helper calls ----------
+
+    /// Run JS in Kestrel's isolated world; the callback gets the result as JSON text.
+    pub fn eval(&self, js: &str, cb: impl FnOnce(Option<String>) + 'static) {
+        let Some(v) = self.view() else {
+            cb(None);
+            return;
+        };
+        v.evaluate_javascript(js, Some(engine::WORLD), None, gtk::gio::Cancellable::NONE, move |r| {
+            cb(r.ok().and_then(|v| v.to_json(0)).map(|s| s.to_string()));
+        });
+    }
+
+    pub fn eval_main(&self, js: &str) {
+        if let Some(v) = self.view() {
+            v.evaluate_javascript(js, None, None, gtk::gio::Cancellable::NONE, |_| {});
+        }
+    }
+
+    pub fn run(&self, js: &str) {
+        self.eval(js, |_| {});
+    }
+
+    pub fn show_badge(&self) {
+        let text = if self.hinting.get() {
+            Some("HINT")
+        } else if self.passthrough.get() {
+            Some("PASSTHROUGH")
+        } else if self.insert.get() && settings::get().vim_keys {
+            Some("INSERT")
+        } else {
+            None
+        };
+        match text {
+            Some(t) => {
+                self.badge.set_text(t);
+                self.badge.show();
+            }
+            None => self.badge.hide(),
+        }
+    }
+
+    // ---------- infobars ----------
+
+    /// A bar across the top of the page with buttons; any button closes it.
+    pub fn infobar(&self, text: &str, actions: Vec<Action>) {
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        bar.style_context().add_class("infobar");
+        let label = gtk::Label::new(Some(text));
+        label.set_xalign(0.0);
+        label.set_line_wrap(true);
+        bar.pack_start(&label, true, true, 0);
+        let actions: Rc<Vec<Action>> = Rc::new(actions);
+        for i in 0..actions.len() {
+            let (name, suggested, _) = &actions[i];
+            let b = gtk::Button::with_label(name);
+            if *suggested {
+                b.style_context().add_class("suggested");
+            }
+            let acts = actions.clone();
+            let bar2 = bar.clone();
+            b.connect_clicked(move |_| {
+                (acts[i].2)();
+                unsafe { bar2.destroy() };
+            });
+            bar.pack_end(&b, false, false, 0);
+        }
+        if actions.is_empty() {
+            let b = gtk::Button::from_icon_name(Some("window-close-symbolic"), gtk::IconSize::Menu);
+            let bar2 = bar.clone();
+            b.connect_clicked(move |_| unsafe { bar2.destroy() });
+            bar.pack_end(&b, false, false, 0);
+        }
+        self.infobars.pack_start(&bar, false, false, 0);
+        bar.show_all();
+    }
+
+    /// An infobar that survives the next navigation (e.g. "save password?" after a login).
+    pub fn infobar_keep(&self, text: &str, actions: Vec<Action>) {
+        self.infobar(text, actions);
+        if let Some(last) = self.infobars.children().last() {
+            last.set_widget_name("keep-bar");
+        }
+    }
+
+    pub fn clear_infobars(&self) {
+        for c in self.infobars.children() {
+            unsafe { c.destroy() };
+        }
+    }
+
+    // ---------- signals ----------
+
+    fn connect_view(self: &Rc<Self>, view: &WebView, ucm: &UserContentManager) {
+        let weak = Rc::downgrade(self);
+        let w = weak.clone();
+        view.connect_title_notify(move |v| {
+            let Some(t) = w.upgrade() else { return };
+            let title = v.title().map(|s| s.to_string()).unwrap_or_default();
+            let shown = if title.is_empty() { display_uri(&v.uri().unwrap_or_default()) } else { title.clone() };
+            t.set_title_text(&shown);
+            if !t.private {
+                if let Some(u) = v.uri() {
+                    db::set_title(&u, &title);
+                }
+            }
+            if let Some(win) = t.window() {
+                win.tab_updated(&t);
+            }
+        });
+        let w = weak.clone();
+        view.connect_uri_notify(move |_| {
+            let Some(t) = w.upgrade() else { return };
+            if let Some(win) = t.window() {
+                win.tab_updated(&t);
+            }
+        });
+        let w = weak.clone();
+        view.connect_estimated_load_progress_notify(move |_| {
+            let Some(t) = w.upgrade() else { return };
+            if let Some(win) = t.window() {
+                win.tab_progress(&t);
+            }
+        });
+        let w = weak.clone();
+        view.connect_favicon_notify(move |v| {
+            let Some(t) = w.upgrade() else { return };
+            t.update_icon(v);
+        });
+        let w = weak.clone();
+        view.connect_is_playing_audio_notify(move |v| {
+            let Some(t) = w.upgrade() else { return };
+            t.audio.set_visible(v.is_playing_audio());
+            t.audio.set_from_icon_name(
+                Some(if v.is_muted() { "audio-volume-muted-symbolic" } else { "audio-volume-high-symbolic" }),
+                gtk::IconSize::Menu,
+            );
+        });
+        let w = weak.clone();
+        view.connect_is_muted_notify(move |v| {
+            let Some(t) = w.upgrade() else { return };
+            t.audio.set_from_icon_name(
+                Some(if v.is_muted() { "audio-volume-muted-symbolic" } else { "audio-volume-high-symbolic" }),
+                gtk::IconSize::Menu,
+            );
+        });
+
+        let w = weak.clone();
+        view.connect_load_changed(move |v, ev| {
+            let Some(t) = w.upgrade() else { return };
+            t.load_changed(v, ev);
+        });
+
+        let w = weak.clone();
+        view.connect_load_failed(move |v, _ev, uri, err| {
+            let Some(t) = w.upgrade() else { return false };
+            t.load_failed(v, uri, err)
+        });
+        let w = weak.clone();
+        view.connect_load_failed_with_tls_errors(move |v, uri, cert, flags| {
+            let Some(t) = w.upgrade() else { return false };
+            let host = engine::host_of(uri);
+            let html = crate::internal::error_page(
+                "This connection isn't private",
+                &format!(
+                    "Kestrel stopped loading <b>{}</b> because its security certificate can't be trusted ({}). Someone could be pretending to be the site.",
+                    db::html_escape(&host),
+                    db::html_escape(&tls_flags_text(flags))
+                ),
+                uri,
+                Some(("Go back", "history.back()")),
+            );
+            let _ = cert;
+            v.load_alternate_html(&html, uri, None);
+            let _ = t;
+            true
+        });
+
+        let w = weak.clone();
+        view.connect_decide_policy(move |v, decision, kind| {
+            let Some(t) = w.upgrade() else { return false };
+            t.decide_policy(v, decision, kind)
+        });
+
+        let w = weak.clone();
+        view.connect_create(move |_v, action| {
+            let t = w.upgrade()?;
+            let win = t.window()?;
+            let uri = action.clone().request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+            let new = win.new_tab_related(&t, &uri);
+            new.view().map(|v| v.upcast::<gtk::Widget>())
+        });
+        let w = weak.clone();
+        view.connect_ready_to_show(move |_| {
+            let Some(t) = w.upgrade() else { return };
+            let _ = t;
+        });
+        let w = weak.clone();
+        view.connect_close(move |_| {
+            let Some(t) = w.upgrade() else { return };
+            if let Some(win) = t.window() {
+                win.close_tab(&t);
+            }
+        });
+
+        let w = weak.clone();
+        view.connect_enter_fullscreen(move |_| {
+            let Some(t) = w.upgrade() else { return false };
+            if let Some(win) = t.window() {
+                win.page_fullscreen(true);
+            }
+            false
+        });
+        let w = weak.clone();
+        view.connect_leave_fullscreen(move |_| {
+            let Some(t) = w.upgrade() else { return false };
+            if let Some(win) = t.window() {
+                win.page_fullscreen(false);
+            }
+            false
+        });
+
+        let w = weak.clone();
+        view.connect_mouse_target_changed(move |_, hit, _| {
+            let Some(t) = w.upgrade() else { return };
+            match hit.link_uri() {
+                Some(u) if hit.context_is_link() => {
+                    t.status.set_text(&u);
+                    t.status.show();
+                }
+                _ => t.status.hide(),
+            }
+        });
+
+        let w = weak.clone();
+        view.connect_permission_request(move |_, req| {
+            let Some(t) = w.upgrade() else { return false };
+            t.permission(req)
+        });
+
+        let w = weak.clone();
+        view.connect_context_menu(move |_, menu, _ev, hit| {
+            let Some(t) = w.upgrade() else { return false };
+            crate::browser::context_menu(&t, menu, hit);
+            false
+        });
+
+        let w = weak.clone();
+        view.connect_web_process_terminated(move |v, reason| {
+            let Some(t) = w.upgrade() else { return };
+            let uri = v.uri().map(|u| u.to_string()).unwrap_or_default();
+            let why = match reason {
+                webkit2gtk::WebProcessTerminationReason::ExceededMemoryLimit => "it used too much memory",
+                _ => "it crashed",
+            };
+            let html = crate::internal::error_page("This page stopped", &format!("The page's process ended because {why}."), &uri, Some(("Reload", "location.reload()")));
+            v.load_alternate_html(&html, &uri, None);
+            let _ = t;
+        });
+
+        // Messages from the page helper (isolated world).
+        let w = weak.clone();
+        ucm.connect_script_message_received(Some("kestrel"), move |_, res| {
+            let Some(t) = w.upgrade() else { return };
+            let Some(json) = res.js_value().and_then(|v| v.to_json(0)) else { return };
+            let Ok(msg) = serde_json::from_str::<serde_json::Value>(&json) else { return };
+            t.page_message(&msg);
+        });
+        let w = weak.clone();
+        ucm.connect_script_message_received(Some("kestrelInternal"), move |_, res| {
+            let Some(t) = w.upgrade() else { return };
+            let Some(v) = t.view() else { return };
+            let Some(json) = res.js_value().and_then(|v| v.to_json(0)) else { return };
+            let Ok(msg) = serde_json::from_str::<serde_json::Value>(&json) else { return };
+            // Only kestrel:// pages may use this channel — except the HTTPS-only error page's
+            // button, which may only allow the exact address that was just upgraded.
+            let internal = v.uri().is_some_and(|u| u.starts_with("kestrel:"));
+            let allow_http = msg["cmd"] == "allow-http" && t.upgraded.borrow().as_deref() == msg["url"].as_str();
+            if !internal && !allow_http {
+                return;
+            }
+            crate::internal::handle_message(&t, &msg);
+        });
+        crate::features::attach(self, view, ucm);
+    }
+
+    fn update_icon(&self, v: &WebView) {
+        if let Some(surface) = v.favicon() {
+            let (w, h) = match gtk::cairo::ImageSurface::try_from(surface.clone()) {
+                Ok(img) => (img.width(), img.height()),
+                Err(_) => (16, 16),
+            };
+            if let Some(pb) = gtk::gdk::pixbuf_get_from_surface(&surface, 0, 0, w, h) {
+                let pb = if w != 16 { pb.scale_simple(16, 16, gtk::gdk_pixbuf::InterpType::Bilinear).unwrap_or(pb) } else { pb };
+                self.icon.set_from_pixbuf(Some(&pb));
+                return;
+            }
+        }
+        self.icon.set_from_icon_name(Some("text-html-symbolic"), gtk::IconSize::Menu);
+    }
+
+    fn load_changed(self: &Rc<Self>, v: &WebView, ev: LoadEvent) {
+        let uri = v.uri().map(|u| u.to_string()).unwrap_or_default();
+        match ev {
+            LoadEvent::Started => {
+                self.clear_infobars_soft();
+                self.translated.set(false);
+                self.reader.set(self.reader_pending.replace(false));
+            }
+            LoadEvent::Committed => {
+                let internal = uri.starts_with("kestrel:");
+                // Internal pages are see-through so the window's tint and blur show.
+                let bg = if internal { gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0) } else { gtk::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0) };
+                v.set_background_color(&bg);
+                let host = engine::host_of(&uri);
+                let zoom = db::site_get(&host, "zoom").and_then(|z| z.parse().ok()).unwrap_or(settings::get().default_zoom);
+                if (v.zoom_level() - zoom).abs() > 0.001 {
+                    v.set_zoom_level(zoom);
+                }
+                if !self.private && !internal && !uri.starts_with("about:") {
+                    let title = v.title().map(|t| t.to_string()).unwrap_or_default();
+                    db::record_visit(&uri, &title, self.typed.replace(false));
+                }
+                self.insert.set(false);
+                self.hinting.set(false);
+                self.show_badge();
+                crate::features::on_committed(self, &host);
+                let passthrough = db::site_get(&host, "passthrough").is_some_and(|v| v == "1");
+                self.passthrough.set(passthrough);
+            }
+            LoadEvent::Finished => {
+                let p = crate::theme::palette();
+                let hex = |c: (u8, u8, u8)| format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2);
+                self.run(&format!(
+                    "window.KestrelPage&&KestrelPage.setHintTheme({{bg:'{}',fg:'{}',match:'{}'}})",
+                    hex(p.accent),
+                    if crate::theme::palette().is_dark() { hex(p.bg) } else { "#ffffff".into() },
+                    hex(p.fg)
+                ));
+            }
+            _ => {}
+        }
+        if let Some(win) = self.window() {
+            win.tab_updated(self);
+        }
+    }
+
+    fn clear_infobars_soft(&self) {
+        // Keep bars that are about saving a password (they belong to the page just left).
+        for c in self.infobars.children() {
+            if !c.widget_name().starts_with("keep") {
+                unsafe { c.destroy() };
+            }
+        }
+    }
+
+    fn load_failed(self: &Rc<Self>, v: &WebView, uri: &str, err: &glib::Error) -> bool {
+        if err.matches(webkit2gtk::NetworkError::Cancelled)
+            || err.matches(webkit2gtk::PolicyError::FrameLoadInterruptedByPolicyChange)
+            || err.matches(webkit2gtk::PluginError::WillHandleLoad)
+        {
+            return false;
+        }
+        // HTTPS-only: the upgraded address didn't answer — offer the plain one.
+        let upgraded = self.upgraded.borrow().clone();
+        if let Some(orig) = upgraded.filter(|o| o.replacen("http://", "https://", 1) == uri) {
+            let host = engine::host_of(&orig);
+            let html = crate::internal::error_page(
+                "No secure version of this site",
+                &format!(
+                    "<b>{}</b> didn't answer over HTTPS ({}). The plain HTTP version can be read or changed by anyone on the network.",
+                    db::html_escape(&host),
+                    db::html_escape(err.message())
+                ),
+                uri,
+                Some((
+                    "Continue to HTTP site",
+                    &format!("window.webkit.messageHandlers.kestrelInternal.postMessage({{cmd:'allow-http',host:{},url:{}}})", js_str(&host), js_str(&orig)),
+                )),
+            );
+            v.load_alternate_html(&html, uri, None);
+            return true;
+        }
+        let html = crate::internal::error_page(
+            "Can't open this page",
+            &format!("{}<br><span class=muted>{}</span>", db::html_escape(err.message()), db::html_escape(uri)),
+            uri,
+            Some(("Try again", "location.reload()")),
+        );
+        v.load_alternate_html(&html, uri, None);
+        true
+    }
+
+    fn decide_policy(self: &Rc<Self>, v: &WebView, decision: &webkit2gtk::PolicyDecision, kind: PolicyDecisionType) -> bool {
+        match kind {
+            PolicyDecisionType::NavigationAction => {
+                let Some(nd) = decision.downcast_ref::<NavigationPolicyDecision>() else { return false };
+                let Some(mut action) = nd.navigation_action() else { return false };
+                let Some(uri) = action.request().and_then(|r| r.uri()).map(|u| u.to_string()) else { return false };
+                // Middle-click / Ctrl+click: new tab in the background.
+                let button = action.mouse_button();
+                let mods = gtk::gdk::ModifierType::from_bits_truncate(action.modifiers());
+                if action.navigation_type() == webkit2gtk::NavigationType::LinkClicked
+                    && (button == 2 || mods.contains(gtk::gdk::ModifierType::CONTROL_MASK))
+                {
+                    decision.ignore();
+                    if let Some(win) = self.window() {
+                        let shift = mods.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+                        win.open_in_new_tab(&uri, !shift, Some(self));
+                    }
+                    return true;
+                }
+                // Non-web schemes (mailto:, magnet:, steam:…) go to the desktop.
+                if let Ok(u) = url::Url::parse(&uri) {
+                    if !matches!(u.scheme(), "http" | "https" | "file" | "kestrel" | "about" | "data" | "blob" | "javascript") {
+                        decision.ignore();
+                        let _ = gtk::gio::AppInfo::launch_default_for_uri(&uri, gtk::gio::AppLaunchContext::NONE);
+                        return true;
+                    }
+                }
+                let s = settings::get();
+                if let Some(clean) = crate::blocker::clean_url(&uri) {
+                    if clean != uri {
+                        decision.ignore();
+                        v.load_uri(&clean);
+                        return true;
+                    }
+                }
+                if s.https_only && uri.starts_with("http://") {
+                    let host = engine::host_of(&uri);
+                    if !is_local_host(&host) && db::site_get(&host, "http_ok").is_none() {
+                        decision.ignore();
+                        *self.upgraded.borrow_mut() = Some(uri.clone());
+                        v.load_uri(&uri.replacen("http://", "https://", 1));
+                        return true;
+                    }
+                }
+                // Per-site settings follow the main-frame host.
+                let host = engine::host_of(&uri);
+                if *self.settings_host.borrow() != host {
+                    if let Some(ws) = webkit2gtk::WebViewExt::settings(v) {
+                        engine::apply_view_settings(&ws, &host);
+                    }
+                    *self.settings_host.borrow_mut() = host.clone();
+                    if let Some(ucm) = self.ucm() {
+                        let off = db::site_get(&host, "adblock").is_some_and(|v| v == "0");
+                        if off != self.blocker_off.get() {
+                            self.blocker_off.set(off);
+                            crate::blocker::set_enabled(&ucm, !off);
+                        }
+                    }
+                }
+                decision.use_with_policies(&engine::website_policies(&host));
+                true
+            }
+            PolicyDecisionType::Response => {
+                let Some(rd) = decision.downcast_ref::<ResponsePolicyDecision>() else { return false };
+                let attachment = rd
+                    .response()
+                    .and_then(|r| r.http_headers())
+                    .and_then(|h| h.one("Content-Disposition"))
+                    .is_some_and(|cd| cd.trim_start().to_ascii_lowercase().starts_with("attachment"));
+                if (!rd.is_mime_type_supported() || attachment) && rd.is_main_frame_main_resource() {
+                    decision.download();
+                    return true;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn permission(self: &Rc<Self>, req: &PermissionRequest) -> bool {
+        use webkit2gtk::{
+            DeviceInfoPermissionRequest, GeolocationPermissionRequest, MediaKeySystemPermissionRequest, NotificationPermissionRequest,
+            PointerLockPermissionRequest, UserMediaPermissionRequest, WebsiteDataAccessPermissionRequest,
+        };
+        let host = self.host();
+        let (key, what) = if req.is::<GeolocationPermissionRequest>() {
+            ("perm_location", "know your location")
+        } else if req.is::<NotificationPermissionRequest>() {
+            ("perm_notifications", "show notifications")
+        } else if let Some(m) = req.downcast_ref::<UserMediaPermissionRequest>() {
+            use webkit2gtk::UserMediaPermissionRequestExt;
+            match (m.is_for_audio_device(), m.is_for_video_device()) {
+                (true, true) => ("perm_camera_mic", "use your camera and microphone"),
+                (true, false) => ("perm_mic", "use your microphone"),
+                _ => ("perm_camera", "use your camera"),
+            }
+        } else if req.is::<DeviceInfoPermissionRequest>() {
+            // Listing devices: allowed only for sites already trusted with camera or mic.
+            let ok = ["perm_camera_mic", "perm_mic", "perm_camera"].iter().any(|k| db::site_get(&host, k).as_deref() == Some("allow"));
+            if ok { req.allow() } else { req.deny() }
+            return true;
+        } else if req.is::<PointerLockPermissionRequest>() {
+            req.allow();
+            return true;
+        } else if req.is::<MediaKeySystemPermissionRequest>() {
+            req.deny();
+            return true;
+        } else if let Some(wd) = req.downcast_ref::<WebsiteDataAccessPermissionRequest>() {
+            let embedded = wd.requesting_domain().map(|s| s.to_string()).unwrap_or_default();
+            let key = format!("storage_access:{embedded}");
+            match db::site_get(&host, &key).as_deref() {
+                Some("allow") => req.allow(),
+                Some("deny") => req.deny(),
+                _ => {
+                    let (r1, r2, h1, h2, k1, k2) = (req.clone(), req.clone(), host.clone(), host.clone(), key.clone(), key.clone());
+                    self.infobar(
+                        &format!("{embedded} wants to use its cookies while you're on {host} (usually for sign-in or embedded content)."),
+                        vec![
+                            ("Allow".into(), true, Box::new(move || { db::site_set(&h1, &k1, Some("allow")); r1.allow(); })),
+                            ("Block".into(), false, Box::new(move || { db::site_set(&h2, &k2, Some("deny")); r2.deny(); })),
+                        ],
+                    );
+                }
+            }
+            return true;
+        } else {
+            return false;
+        };
+        match db::site_get(&host, key).as_deref() {
+            Some("allow") => {
+                req.allow();
+                return true;
+            }
+            Some("deny") => {
+                req.deny();
+                return true;
+            }
+            _ => {}
+        }
+        let shown_host = if host.is_empty() { "This page".to_string() } else { host.clone() };
+        let (r1, r2, r3) = (req.clone(), req.clone(), req.clone());
+        let (h1, h2) = (host.clone(), host.clone());
+        let private = self.private;
+        self.infobar(
+            &format!("{shown_host} wants to {what}."),
+            vec![
+                ("Allow".into(), true, Box::new(move || {
+                    if !private {
+                        db::site_set(&h1, key, Some("allow"));
+                    }
+                    r1.allow();
+                })),
+                ("Allow once".into(), false, Box::new(move || r2.allow())),
+                ("Block".into(), false, Box::new(move || {
+                    if !private {
+                        db::site_set(&h2, key, Some("deny"));
+                    }
+                    r3.deny();
+                })),
+            ],
+        );
+        true
+    }
+
+    fn page_message(self: &Rc<Self>, msg: &serde_json::Value) {
+        match msg["t"].as_str().unwrap_or("") {
+            "insert" => {
+                self.insert.set(msg["v"].as_bool().unwrap_or(false));
+                self.show_badge();
+            }
+            "hints-done" => {
+                self.hinting.set(false);
+                self.show_badge();
+            }
+            "toast" => {
+                if let Some(w) = self.window() {
+                    w.toast(msg["text"].as_str().unwrap_or(""));
+                }
+            }
+            "hint" => {
+                let url = msg["url"].as_str().unwrap_or("").to_string();
+                let Some(w) = self.window() else { return };
+                match msg["mode"].as_str().unwrap_or("") {
+                    "tab" => w.open_in_new_tab(&url, false, Some(self)),
+                    "bgtab" => w.open_in_new_tab(&url, true, Some(self)),
+                    "yank" => {
+                        crate::browser::copy(&url);
+                        w.toast(&format!("Copied {url}"));
+                    }
+                    "yanktext" => {
+                        let text = msg["text"].as_str().unwrap_or("");
+                        crate::browser::copy(text);
+                        w.toast("Copied text");
+                    }
+                    "download" => {
+                        if let Some(v) = self.view() {
+                            v.download_uri(&url);
+                        }
+                    }
+                    "spawn" => {
+                        let _ = std::process::Command::new("mpv").arg(&url).spawn();
+                        w.toast("Opening in mpv");
+                    }
+                    _ => {}
+                }
+            }
+            _ => crate::features::page_message(self, msg),
+        }
+    }
+}
+
+pub fn display_uri(uri: &str) -> String {
+    if uri.is_empty() || uri == "kestrel://newtab" || uri == "about:blank" {
+        return "New Tab".into();
+    }
+    uri.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").trim_end_matches('/').to_string()
+}
+
+pub fn js_str(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
+}
+
+pub fn is_local_host(host: &str) -> bool {
+    host == "localhost"
+        || host.ends_with(".local")
+        || host.ends_with(".lan")
+        || host.ends_with(".home.arpa")
+        || host.ends_with(".internal")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
+            std::net::IpAddr::V4(v) => v.is_private() || v.is_loopback() || v.is_link_local(),
+            std::net::IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00,
+        })
+        || !host.contains('.')
+}
+
+fn tls_flags_text(f: gtk::gio::TlsCertificateFlags) -> String {
+    use gtk::gio::TlsCertificateFlags as F;
+    let mut v = Vec::new();
+    if f.contains(F::UNKNOWN_CA) {
+        v.push("issued by an unknown authority");
+    }
+    if f.contains(F::BAD_IDENTITY) {
+        v.push("issued for a different site");
+    }
+    if f.contains(F::EXPIRED) {
+        v.push("expired");
+    }
+    if f.contains(F::NOT_ACTIVATED) {
+        v.push("not valid yet");
+    }
+    if f.contains(F::REVOKED) {
+        v.push("revoked");
+    }
+    if f.contains(F::INSECURE) {
+        v.push("uses an insecure algorithm");
+    }
+    if v.is_empty() {
+        v.push("certificate error");
+    }
+    v.join(", ")
+}

@@ -1,0 +1,20 @@
+[package]
+name = "kestrel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kestrel-privacy = { path = "../kestrel-privacy" }
+gtk = "0.19"
+webkit2gtk = { version = "3.1", features = ["v2_40"] }
+webkit2gtk-sys = "3.1"
+javascriptcore-rs = "2.1"
+kestrel-vault = { path = "../kestrel-vault" }
+kestrel-translate = { path = "../kestrel-translate" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = "0.37"
+dirs = "6"
+url = "2"
+percent-encoding = "2"

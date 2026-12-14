@@ -1,0 +1,15 @@
+[package]
+name = "kestrel-vault"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Kestrel password manager core: Secret Service (oo7) storage + form script"
+
+[dependencies]
+# Secret Service backend only (oo7::dbus); async-std feature = zbus on async-io, no tokio.
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
+futures-lite = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+dirs = "6"

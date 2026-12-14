@@ -1,0 +1,12 @@
+<style>pre{margin:0;padding:20px 28px;font:12.5px/1.55 ui-monospace,"JetBrains Mono",monospace;white-space:pre-wrap;word-break:break-all;counter-reset:l}.tag{color:var(--accent)}.attr{color:var(--c3,#d8a657)}.str{color:var(--c2,#a9b665)}.cmt{color:var(--muted)}header{padding:14px 28px;border-bottom:1px solid var(--border);color:var(--muted)}</style>
+<header id=h></header><pre id=src></pre>
+<script>
+const s = window.SOURCE || { uri: '', text: '' };
+document.title = 'Source: ' + s.uri;
+K.$('#h').textContent = s.uri;
+const esc = K.esc(s.text);
+K.$('#src').innerHTML = s.text.length > 1.5e6 ? esc : esc
+  .replace(/(&lt;!--[\s\S]*?--&gt;)/g, '<span class=cmt>$1</span>')
+  .replace(/(&lt;\/?)([a-zA-Z][\w:-]*)/g, '$1<span class=tag>$2</span>')
+  .replace(/([\w:-]+)=(&quot;.*?&quot;|&#39;.*?&#39;)/g, '<span class=attr>$1</span>=<span class=str>$2</span>');
+</script>

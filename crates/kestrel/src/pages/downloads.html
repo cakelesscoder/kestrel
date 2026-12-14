@@ -1,0 +1,30 @@
+<style>.bar{height:4px;background:var(--surface2);border-radius:4px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--accent);transition:width .3s}</style>
+<div class=wrap>
+  <h1>Downloads</h1>
+  <div class=toolbar><div class="sub grow" id=where></div><button id=clear>Clear finished</button></div>
+  <div id=list></div>
+</div>
+<script>
+const render = (items) => {
+  K.$('#list').innerHTML = items.length ? `<div class=card>${items.map((d) => {
+    const running = d.state === 'running';
+    const pct = Math.round((d.progress || 0) * 100);
+    const status = running ? `${K.size(d.received)}${d.total ? ' of ' + K.size(d.total) : ''} · ${pct}%` : d.state === 'done' ? (d.exists ? K.size(d.total || d.received) : 'Deleted') : d.state === 'failed' ? 'Failed' + (d.error ? ': ' + K.esc(d.error) : '') : d.state === 'cancelled' ? 'Cancelled' : 'Interrupted';
+    return `<div class=row><div class=ico>⇣</div><div class=grow><div class=t>${K.esc(d.name || d.url)}</div><div class=u>${status} · ${K.esc(K.host(d.url))}</div>${running ? `<div class=bar><i style="width:${pct}%"></i></div>` : ''}</div>
+      ${running ? `<button data-cancel=${d.id}>Cancel</button>` : ''}
+      ${!running && d.exists ? `<button data-open="${K.esc(d.path)}">Open</button><button class=ghost data-show="${K.esc(d.path)}">Show in folder</button>` : ''}
+      ${!running && !d.exists ? `<button class=ghost data-retry="${K.esc(d.url)}">Retry</button>` : ''}</div>`;
+  }).join('')}</div>` : '<div class=empty>No downloads yet.</div>';
+};
+const load = async () => { render(await K.call('downloads.list')); };
+K.call('settings.get').then((s) => { K.$('#where').textContent = 'Saving to ' + s.settings.download_dir; });
+K.$('#list').addEventListener('click', (e) => {
+  const t = e.target;
+  if (t.dataset.cancel) K.call('downloads.cancel', { id: +t.dataset.cancel });
+  if (t.dataset.open) K.call('downloads.open', { path: t.dataset.open });
+  if (t.dataset.show) K.call('downloads.open', { path: t.dataset.show, folder: true });
+  if (t.dataset.retry) K.open(t.dataset.retry);
+});
+K.$('#clear').onclick = async () => { await K.call('downloads.clear'); load(); };
+load(); setInterval(load, 800);
+</script>

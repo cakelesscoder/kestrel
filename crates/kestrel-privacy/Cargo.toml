@@ -1,0 +1,14 @@
+[package]
+name = "kestrel-privacy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Filter-list downloading/caching and ClearURLs-compatible URL cleaning for Kestrel (no GTK)."
+
+[dependencies]
+ureq = "3"
+regex = "1.10"
+url = "2"
+form_urlencoded = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

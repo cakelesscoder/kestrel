@@ -1,0 +1,1557 @@
+//! A browser window: toolbar + address bar with suggestions, tab strip, find bar, command
+//! palette, toasts, keyboard handling (Ctrl shortcuts always; single keys in vim mode).
+
+use crate::tab::{Tab, display_uri, js_str};
+use crate::{commands, db, engine, settings, theme};
+use gtk::gdk;
+use gtk::gio;
+use gtk::glib;
+use gtk::prelude::*;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+#[allow(unused_imports)]
+use crate::wk::*;
+use webkit2gtk::{ContextMenu, ContextMenuItem, FindOptions, HitTestResult};
+
+thread_local! {
+    pub static WINDOWS: RefCell<Vec<Rc<BrowserWindow>>> = const { RefCell::new(Vec::new()) };
+    static APP: RefCell<Option<gtk::Application>> = const { RefCell::new(None) };
+}
+
+pub fn set_app(app: &gtk::Application) {
+    APP.with(|a| *a.borrow_mut() = Some(app.clone()));
+}
+
+pub fn app() -> gtk::Application {
+    APP.with(|a| a.borrow().clone().expect("app"))
+}
+
+pub fn windows() -> Vec<Rc<BrowserWindow>> {
+    WINDOWS.with(|w| w.borrow().clone())
+}
+
+pub fn all_tabs() -> Vec<Rc<Tab>> {
+    windows().iter().flat_map(|w| w.tabs.borrow().clone()).collect()
+}
+
+pub fn active_window() -> Option<Rc<BrowserWindow>> {
+    let ws = windows();
+    ws.iter().find(|w| w.win.is_active()).cloned().or_else(|| ws.last().cloned())
+}
+
+pub fn copy(text: &str) {
+    if let Some(d) = gdk::Display::default() {
+        gtk::Clipboard::default(&d).map(|c| c.set_text(text));
+    }
+    gtk::Clipboard::get(&gdk::SELECTION_PRIMARY).set_text(text);
+}
+
+pub struct Suggestion {
+    pub kind: &'static str,
+    pub title: String,
+    pub sub: String,
+    pub action: Act,
+}
+
+#[derive(Clone)]
+pub enum Act {
+    Open(String),
+    Tab(u64),
+    Cmd(String),
+}
+
+pub struct BrowserWindow {
+    pub win: gtk::ApplicationWindow,
+    pub private: bool,
+    pub notebook: gtk::Notebook,
+    pub tabs: RefCell<Vec<Rc<Tab>>>,
+    toolbar: gtk::Box,
+    url: gtk::Entry,
+    back: gtk::Button,
+    fwd: gtk::Button,
+    reload: gtk::Button,
+    star: gtk::Button,
+    shield: gtk::MenuButton,
+    downloads_btn: gtk::Button,
+    progress: gtk::ProgressBar,
+    suggest_pop: gtk::Popover,
+    suggest_list: gtk::ListBox,
+    suggestions: RefCell<Vec<Suggestion>>,
+    suppress_suggest: Cell<bool>,
+    findbar: gtk::Revealer,
+    find_entry: gtk::Entry,
+    find_label: gtk::Label,
+    palette: gtk::Revealer,
+    palette_entry: gtk::Entry,
+    palette_list: gtk::ListBox,
+    palette_items: RefCell<Vec<Suggestion>>,
+    toast_label: gtk::Label,
+    toast_rev: gtk::Revealer,
+    toast_gen: Cell<u32>,
+    chord: RefCell<String>,
+    pub closed: RefCell<Vec<(String, String, Option<glib::Bytes>)>>,
+    fullscreen_page: Cell<bool>,
+    count: RefCell<String>,
+}
+
+fn icon_button(icon: &str, tip: &str) -> gtk::Button {
+    let b = gtk::Button::from_icon_name(Some(icon), gtk::IconSize::Button);
+    b.set_tooltip_text(Some(tip));
+    b.set_focus_on_click(false);
+    b.set_relief(gtk::ReliefStyle::None);
+    b
+}
+
+impl BrowserWindow {
+    pub fn new(private: bool) -> Rc<BrowserWindow> {
+        let app = app();
+        let win = gtk::ApplicationWindow::new(&app);
+        theme::prepare_window(&win);
+        win.set_title(if private { "Kestrel (Private)" } else { "Kestrel" });
+        win.set_icon_name(Some("kestrel"));
+        win.set_default_size(1280, 820);
+
+        let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        toolbar.style_context().add_class("toolbar");
+        let back = icon_button("go-previous-symbolic", "Back (Alt+Left, H)");
+        let fwd = icon_button("go-next-symbolic", "Forward (Alt+Right, L)");
+        let reload = icon_button("view-refresh-symbolic", "Reload (Ctrl+R, r)");
+        let url = gtk::Entry::new();
+        url.style_context().add_class("urlbar");
+        if private {
+            url.style_context().add_class("private");
+        }
+        url.set_hexpand(true);
+        url.set_placeholder_text(Some(if private { "Private — search or enter address" } else { "Search or enter address" }));
+        url.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
+        let star = icon_button("non-starred-symbolic", "Bookmark this page (Ctrl+D)");
+        let shield = gtk::MenuButton::new();
+        shield.set_image(Some(&gtk::Image::from_icon_name(Some("security-high-symbolic"), gtk::IconSize::Button)));
+        shield.set_tooltip_text(Some("This site: privacy and permissions"));
+        shield.set_relief(gtk::ReliefStyle::None);
+        shield.set_focus_on_click(false);
+        let downloads_btn = icon_button("folder-download-symbolic", "Downloads (Ctrl+J)");
+        let menu = gtk::MenuButton::new();
+        menu.set_image(Some(&gtk::Image::from_icon_name(Some("open-menu-symbolic"), gtk::IconSize::Button)));
+        menu.set_relief(gtk::ReliefStyle::None);
+        menu.set_focus_on_click(false);
+        menu.set_tooltip_text(Some("Menu"));
+        toolbar.pack_start(&back, false, false, 0);
+        toolbar.pack_start(&fwd, false, false, 0);
+        toolbar.pack_start(&reload, false, false, 0);
+        toolbar.pack_start(&url, true, true, 6);
+        toolbar.pack_start(&shield, false, false, 0);
+        toolbar.pack_start(&star, false, false, 0);
+        toolbar.pack_start(&downloads_btn, false, false, 0);
+        toolbar.pack_start(&menu, false, false, 0);
+
+        let progress = gtk::ProgressBar::new();
+        progress.style_context().add_class("loadbar");
+        progress.set_no_show_all(true);
+
+        let notebook = gtk::Notebook::new();
+        notebook.set_scrollable(true);
+        notebook.set_show_border(false);
+        notebook.set_group_name(Some(if private { "kestrel-private" } else { "kestrel" }));
+        notebook.popup_disable();
+
+        // Find bar
+        let findbar = gtk::Revealer::new();
+        let fb = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        fb.style_context().add_class("findbar");
+        let find_entry = gtk::Entry::new();
+        find_entry.set_placeholder_text(Some("Find in page"));
+        find_entry.set_width_chars(30);
+        let find_label = gtk::Label::new(None);
+        let fprev = icon_button("go-up-symbolic", "Previous (Shift+Enter, N)");
+        let fnext = icon_button("go-down-symbolic", "Next (Enter, n)");
+        let fclose = icon_button("window-close-symbolic", "Close (Esc)");
+        fb.pack_start(&find_entry, false, false, 0);
+        fb.pack_start(&fprev, false, false, 0);
+        fb.pack_start(&fnext, false, false, 0);
+        fb.pack_start(&find_label, false, false, 6);
+        fb.pack_end(&fclose, false, false, 0);
+        findbar.add(&fb);
+        findbar.set_transition_type(gtk::RevealerTransitionType::SlideUp);
+
+        // Palette (centered overlay)
+        let palette = gtk::Revealer::new();
+        palette.set_transition_type(gtk::RevealerTransitionType::Crossfade);
+        palette.set_halign(gtk::Align::Center);
+        palette.set_valign(gtk::Align::Start);
+        palette.set_margin_top(60);
+        let pbox = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        pbox.style_context().add_class("palette");
+        pbox.set_size_request(680, -1);
+        let palette_entry = gtk::Entry::new();
+        palette_entry.set_placeholder_text(Some("Command, tab, bookmark, history or address…"));
+        let pscroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+        pscroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        pscroll.set_max_content_height(440);
+        pscroll.set_propagate_natural_height(true);
+        let palette_list = gtk::ListBox::new();
+        palette_list.set_selection_mode(gtk::SelectionMode::Browse);
+        pscroll.add(&palette_list);
+        pbox.pack_start(&palette_entry, false, false, 0);
+        pbox.pack_start(&pscroll, true, true, 0);
+        palette.add(&pbox);
+
+        // Toast
+        let toast_rev = gtk::Revealer::new();
+        toast_rev.set_halign(gtk::Align::Center);
+        toast_rev.set_valign(gtk::Align::End);
+        toast_rev.set_margin_bottom(28);
+        toast_rev.set_transition_type(gtk::RevealerTransitionType::Crossfade);
+        let toast_label = gtk::Label::new(None);
+        toast_label.style_context().add_class("toast");
+        toast_label.set_line_wrap(true);
+        toast_label.set_max_width_chars(80);
+        toast_rev.add(&toast_label);
+
+        let overlay = gtk::Overlay::new();
+        let main = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        main.pack_start(&notebook, true, true, 0);
+        main.pack_start(&findbar, false, false, 0);
+        overlay.add(&main);
+        overlay.add_overlay(&palette);
+        overlay.add_overlay(&toast_rev);
+        overlay.set_overlay_pass_through(&toast_rev, true);
+
+        outer.pack_start(&toolbar, false, false, 0);
+        outer.pack_start(&progress, false, false, 0);
+        outer.pack_start(&overlay, true, true, 0);
+        win.add(&outer);
+
+        // Suggestions popover under the address bar
+        let suggest_pop = gtk::Popover::new(Some(&url));
+        suggest_pop.set_modal(false);
+        suggest_pop.set_position(gtk::PositionType::Bottom);
+        suggest_pop.style_context().add_class("suggest");
+        suggest_pop.style_context().add_class("kestrel");
+        let suggest_list = gtk::ListBox::new();
+        suggest_list.set_selection_mode(gtk::SelectionMode::Browse);
+        suggest_pop.add(&suggest_list);
+
+        let bw = Rc::new(BrowserWindow {
+            win,
+            private,
+            notebook,
+            tabs: RefCell::new(Vec::new()),
+            toolbar,
+            url,
+            back,
+            fwd,
+            reload,
+            star,
+            shield,
+            downloads_btn,
+            progress,
+            suggest_pop,
+            suggest_list,
+            suggestions: RefCell::new(Vec::new()),
+            suppress_suggest: Cell::new(false),
+            findbar,
+            find_entry,
+            find_label,
+            palette,
+            palette_entry,
+            palette_list,
+            palette_items: RefCell::new(Vec::new()),
+            toast_label,
+            toast_rev,
+            toast_gen: Cell::new(0),
+            chord: RefCell::new(String::new()),
+            closed: RefCell::new(Vec::new()),
+            fullscreen_page: Cell::new(false),
+            count: RefCell::new(String::new()),
+        });
+        bw.apply_tab_position();
+        bw.connect_signals(&fprev, &fnext, &fclose, &menu);
+        bw.install_actions();
+        WINDOWS.with(|w| w.borrow_mut().push(bw.clone()));
+        bw.win.show_all();
+        bw.findbar.set_reveal_child(false);
+        bw.palette.set_reveal_child(false);
+        bw.palette.hide();
+        bw
+    }
+
+    pub fn apply_tab_position(&self) {
+        let s = settings::get();
+        self.notebook.set_tab_pos(if s.tab_position == "left" { gtk::PositionType::Left } else { gtk::PositionType::Top });
+        for t in self.tabs.borrow().iter() {
+            t.set_tab_layout(&s.tab_position);
+        }
+    }
+
+    fn connect_signals(self: &Rc<Self>, fprev: &gtk::Button, fnext: &gtk::Button, fclose: &gtk::Button, menu: &gtk::MenuButton) {
+        let w = Rc::downgrade(self);
+        macro_rules! with {
+            ($body:expr) => {{
+                let w = w.clone();
+                move |_| {
+                    if let Some(me) = w.upgrade() {
+                        #[allow(clippy::redundant_closure_call)]
+                        ($body)(&me);
+                    }
+                }
+            }};
+        }
+        self.back.connect_clicked(with!(|me: &Rc<Self>| me.go_back()));
+        self.fwd.connect_clicked(with!(|me: &Rc<Self>| me.go_forward()));
+        self.reload.connect_clicked(with!(|me: &Rc<Self>| {
+            if let Some(v) = me.current().and_then(|t| t.view()) {
+                if v.is_loading() { v.stop_loading() } else { v.reload() }
+            }
+        }));
+        self.star.connect_clicked(with!(|me: &Rc<Self>| me.bookmark_popover()));
+        self.downloads_btn.connect_clicked(with!(|me: &Rc<Self>| me.open_in_new_tab("kestrel://downloads", false, None)));
+        let w2 = w.clone();
+        self.shield.connect_toggled(move |b| {
+            if b.is_active() {
+                if let Some(me) = w2.upgrade() {
+                    me.site_popover();
+                }
+            }
+        });
+        menu.set_popover(Some(&self.main_menu()));
+
+        // Address bar
+        let w2 = w.clone();
+        self.url.connect_activate(move |e| {
+            let Some(me) = w2.upgrade() else { return };
+            let sel = me.suggest_list.selected_row().map(|r| r.index() as usize);
+            let act = sel.and_then(|i| me.suggestions.borrow().get(i).map(|s| s.action.clone()));
+            me.suggest_pop.popdown();
+            match act {
+                Some(a) if me.suggest_list.selected_row().is_some_and(|r| r.index() > 0) => me.run_act(a, false),
+                _ => {
+                    let text = e.text().to_string();
+                    me.navigate_input(&text, false);
+                }
+            }
+        });
+        let w2 = w.clone();
+        self.url.connect_changed(move |e| {
+            let Some(me) = w2.upgrade() else { return };
+            if me.suppress_suggest.get() || !e.has_focus() {
+                return;
+            }
+            me.update_suggestions(&e.text());
+        });
+        let w2 = w.clone();
+        self.url.connect_key_press_event(move |_, ev| {
+            let Some(me) = w2.upgrade() else { return glib::Propagation::Proceed };
+            let key = ev.keyval();
+            if me.suggest_pop.is_visible() {
+                let n = me.suggestions.borrow().len() as i32;
+                let cur = me.suggest_list.selected_row().map(|r| r.index()).unwrap_or(0);
+                let next = match key {
+                    gdk::keys::constants::Down | gdk::keys::constants::Tab => Some((cur + 1).min(n - 1)),
+                    gdk::keys::constants::Up | gdk::keys::constants::ISO_Left_Tab => Some((cur - 1).max(0)),
+                    _ => None,
+                };
+                if let Some(i) = next {
+                    if let Some(r) = me.suggest_list.row_at_index(i) {
+                        me.suggest_list.select_row(Some(&r));
+                    }
+                    return glib::Propagation::Stop;
+                }
+            }
+            if key == gdk::keys::constants::Escape {
+                me.suggest_pop.popdown();
+                me.sync_url();
+                if let Some(v) = me.current().and_then(|t| t.view()) {
+                    v.grab_focus();
+                }
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        let w2 = w.clone();
+        self.url.connect_focus_in_event(move |e, _| {
+            let e = e.clone();
+            glib::idle_add_local_once(move || e.select_region(0, -1));
+            let _ = &w2;
+            glib::Propagation::Proceed
+        });
+        let w2 = w.clone();
+        self.url.connect_focus_out_event(move |_, _| {
+            if let Some(me) = w2.upgrade() {
+                let me2 = me.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
+                    if !me2.url.has_focus() {
+                        me2.suggest_pop.popdown();
+                    }
+                });
+            }
+            glib::Propagation::Proceed
+        });
+        let w2 = w.clone();
+        self.suggest_list.connect_row_activated(move |_, row| {
+            let Some(me) = w2.upgrade() else { return };
+            let act = me.suggestions.borrow().get(row.index() as usize).map(|s| s.action.clone());
+            me.suggest_pop.popdown();
+            if let Some(a) = act {
+                me.run_act(a, false);
+            }
+        });
+
+        // Notebook
+        let w2 = w.clone();
+        self.notebook.connect_switch_page(move |_, page, _| {
+            let Some(me) = w2.upgrade() else { return };
+            let Some(tab) = me.tab_for_widget(page) else { return };
+            tab.last_active.set(std::time::Instant::now());
+            if tab.discarded.borrow().is_some() {
+                tab.restore();
+            }
+            let me2 = me.clone();
+            glib::idle_add_local_once(move || {
+                me2.sync_chrome();
+                if let Some(t) = me2.current() {
+                    if let Some(v) = t.view() {
+                        if !me2.url.has_focus() || !t.uri().starts_with("kestrel://newtab") {
+                            v.grab_focus();
+                        }
+                    }
+                }
+            });
+        });
+        let w2 = w.clone();
+        self.notebook.connect_page_reordered(move |_, _, _| {
+            if let Some(me) = w2.upgrade() {
+                me.resync_order();
+                crate::session::mark_dirty();
+            }
+        });
+        let w2 = w.clone();
+        self.notebook.connect_page_removed(move |nb, _, _| {
+            let Some(me) = w2.upgrade() else { return };
+            if nb.n_pages() == 0 {
+                me.win.close();
+            }
+        });
+
+        // Find bar
+        let w2 = w.clone();
+        self.find_entry.connect_changed(move |e| {
+            if let Some(me) = w2.upgrade() {
+                me.find(&e.text(), true);
+            }
+        });
+        let w2 = w.clone();
+        self.find_entry.connect_activate(move |_| {
+            if let Some(me) = w2.upgrade() {
+                me.find_next(true);
+            }
+        });
+        let w2 = w.clone();
+        self.find_entry.connect_key_press_event(move |_, ev| {
+            let Some(me) = w2.upgrade() else { return glib::Propagation::Proceed };
+            if ev.keyval() == gdk::keys::constants::Escape {
+                me.close_find();
+                return glib::Propagation::Stop;
+            }
+            if ev.keyval() == gdk::keys::constants::Return && ev.state().contains(gdk::ModifierType::SHIFT_MASK) {
+                me.find_next(false);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        fprev.connect_clicked(with!(|me: &Rc<Self>| me.find_next(false)));
+        fnext.connect_clicked(with!(|me: &Rc<Self>| me.find_next(true)));
+        fclose.connect_clicked(with!(|me: &Rc<Self>| me.close_find()));
+
+        // Palette
+        let w2 = w.clone();
+        self.palette_entry.connect_changed(move |e| {
+            if let Some(me) = w2.upgrade() {
+                me.update_palette(&e.text());
+            }
+        });
+        let w2 = w.clone();
+        self.palette_entry.connect_activate(move |e| {
+            let Some(me) = w2.upgrade() else { return };
+            let idx = me.palette_list.selected_row().map(|r| r.index() as usize);
+            let act = idx.and_then(|i| me.palette_items.borrow().get(i).map(|s| s.action.clone()));
+            let text = e.text().to_string();
+            me.close_palette();
+            match act {
+                Some(a) => me.run_act(a, false),
+                None if !text.trim().is_empty() => me.navigate_input(&text, false),
+                None => {}
+            }
+        });
+        let w2 = w.clone();
+        self.palette_list.connect_row_activated(move |_, row| {
+            let Some(me) = w2.upgrade() else { return };
+            let act = me.palette_items.borrow().get(row.index() as usize).map(|s| s.action.clone());
+            me.close_palette();
+            if let Some(a) = act {
+                me.run_act(a, false);
+            }
+        });
+        let w2 = w.clone();
+        self.palette_entry.connect_key_press_event(move |_, ev| {
+            let Some(me) = w2.upgrade() else { return glib::Propagation::Proceed };
+            let key = ev.keyval();
+            let n = me.palette_items.borrow().len() as i32;
+            let cur = me.palette_list.selected_row().map(|r| r.index()).unwrap_or(0);
+            let ctrl = ev.state().contains(gdk::ModifierType::CONTROL_MASK);
+            let next = match key {
+                gdk::keys::constants::Down | gdk::keys::constants::Tab => Some((cur + 1).min(n - 1)),
+                gdk::keys::constants::Up | gdk::keys::constants::ISO_Left_Tab => Some((cur - 1).max(0)),
+                gdk::keys::constants::n if ctrl => Some((cur + 1).min(n - 1)),
+                gdk::keys::constants::p if ctrl => Some((cur - 1).max(0)),
+                gdk::keys::constants::Escape => {
+                    me.close_palette();
+                    return glib::Propagation::Stop;
+                }
+                _ => None,
+            };
+            if let Some(i) = next {
+                if let Some(r) = me.palette_list.row_at_index(i) {
+                    me.palette_list.select_row(Some(&r));
+                    r.grab_focus();
+                    me.palette_entry.grab_focus_without_selecting();
+                }
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+
+        // Keys
+        let w2 = w.clone();
+        self.win.connect_key_press_event(move |_, ev| {
+            let Some(me) = w2.upgrade() else { return glib::Propagation::Proceed };
+            if crate::keys::handle(&me, ev) { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+        });
+
+        let w2 = w.clone();
+        self.win.connect_delete_event(move |_, _| {
+            if let Some(me) = w2.upgrade() {
+                if !me.private {
+                    crate::session::save_now();
+                }
+                WINDOWS.with(|ws| ws.borrow_mut().retain(|x| !Rc::ptr_eq(x, &me)));
+                if !me.private {
+                    // Last regular window: the session saved above keeps its tabs.
+                }
+                for t in me.tabs.borrow().iter() {
+                    if let Some(v) = t.view() {
+                        v.try_close();
+                    }
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        let w2 = w.clone();
+        self.win.connect_window_state_event(move |_, ev| {
+            if let Some(me) = w2.upgrade() {
+                let fs = ev.new_window_state().contains(gdk::WindowState::FULLSCREEN);
+                me.toolbar.set_visible(!fs || !me.fullscreen_page.get() && false);
+                me.notebook.set_show_tabs(!fs);
+                if !fs {
+                    me.toolbar.show();
+                }
+            }
+            glib::Propagation::Proceed
+        });
+    }
+
+    fn install_actions(self: &Rc<Self>) {
+        let w = Rc::downgrade(self);
+        let add = |name: &str, f: Box<dyn Fn(&Rc<BrowserWindow>, Option<String>)>| {
+            let a = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+            let w = w.clone();
+            a.connect_activate(move |_, p| {
+                if let Some(me) = w.upgrade() {
+                    f(&me, p.and_then(|v| v.str().map(String::from)));
+                }
+            });
+            self.win.add_action(&a);
+        };
+        add("open-tab", Box::new(|me, u| me.open_in_new_tab(&u.unwrap_or_default(), false, me.current().as_ref())));
+        add("open-bg", Box::new(|me, u| me.open_in_new_tab(&u.unwrap_or_default(), true, me.current().as_ref())));
+        add("open-private", Box::new(|_, u| {
+            let w = BrowserWindow::new(true);
+            w.new_tab(&u.unwrap_or_else(|| "kestrel://newtab".into()), true);
+        }));
+        add("cmd", Box::new(|me, c| commands::run(me, &c.unwrap_or_default())));
+    }
+
+    // ---------- tabs ----------
+
+    pub fn current(&self) -> Option<Rc<Tab>> {
+        let page = self.notebook.current_page()?;
+        let w = self.notebook.nth_page(Some(page))?;
+        self.tab_for_widget(&w)
+    }
+
+    pub fn tab_for_widget(&self, w: &gtk::Widget) -> Option<Rc<Tab>> {
+        self.tabs.borrow().iter().find(|t| t.root.upcast_ref::<gtk::Widget>() == w).cloned()
+    }
+
+    pub fn tab_by_id(&self, id: u64) -> Option<Rc<Tab>> {
+        self.tabs.borrow().iter().find(|t| t.id == id).cloned()
+    }
+
+    fn resync_order(&self) {
+        let mut tabs = self.tabs.borrow_mut();
+        let nb = &self.notebook;
+        tabs.sort_by_key(|t| nb.page_num(&t.root).unwrap_or(u32::MAX));
+    }
+
+    pub fn ordered_tabs(&self) -> Vec<Rc<Tab>> {
+        self.resync_order();
+        self.tabs.borrow().clone()
+    }
+
+    pub fn attach_tab(self: &Rc<Self>, tab: &Rc<Tab>, position: Option<u32>, select: bool) {
+        *tab.win.borrow_mut() = Rc::downgrade(self);
+        self.tabs.borrow_mut().push(tab.clone());
+        let idx = self.notebook.insert_page(&tab.root, Some(&tab.label), position);
+        self.notebook.set_tab_reorderable(&tab.root, true);
+        self.notebook.set_tab_detachable(&tab.root, false);
+        self.notebook.child_set_property(&tab.root, "tab-expand", &false);
+        if select {
+            self.notebook.set_current_page(Some(idx));
+        }
+        self.update_tabs_visibility();
+        crate::session::mark_dirty();
+    }
+
+    fn update_tabs_visibility(&self) {
+        let fs = self.win.window().is_some_and(|w| w.state().contains(gdk::WindowState::FULLSCREEN));
+        self.notebook.set_show_tabs(!fs);
+    }
+
+    fn insert_position(&self, opener: Option<&Rc<Tab>>) -> Option<u32> {
+        let o = opener?;
+        let n = self.notebook.page_num(&o.root)?;
+        Some(n + 1)
+    }
+
+    pub fn new_tab(self: &Rc<Self>, uri: &str, select: bool) -> Rc<Tab> {
+        let tab = Tab::new(self, self.private);
+        self.attach_tab(&tab, None, select);
+        tab.load(uri);
+        if select && (uri == "kestrel://newtab" || uri.is_empty()) {
+            self.focus_url();
+        }
+        tab
+    }
+
+    pub fn open_in_new_tab(self: &Rc<Self>, uri: &str, background: bool, opener: Option<&Rc<Tab>>) {
+        if uri.is_empty() {
+            return;
+        }
+        let tab = Tab::new(self, self.private);
+        self.attach_tab(&tab, self.insert_position(opener), !background);
+        if background {
+            tab.set_lazy(uri, &display_uri(uri), None);
+            // Load it now anyway (in the background) so it's ready when switched to.
+            tab.restore();
+        } else {
+            tab.load(uri);
+        }
+    }
+
+    /// A tab created by the page (window.open / target=_blank) sharing the opener's process.
+    pub fn new_tab_related(self: &Rc<Self>, opener: &Rc<Tab>, _uri: &str) -> Rc<Tab> {
+        let tab = Tab::new(self, self.private);
+        let related = opener.view();
+        tab.ensure_view(related.as_ref());
+        self.attach_tab(&tab, self.insert_position(Some(opener)), true);
+        tab
+    }
+
+    pub fn close_tab(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let Some(n) = self.notebook.page_num(&tab.root) else { return };
+        let uri = tab.uri();
+        if !uri.is_empty() && !self.private {
+            let mut closed = self.closed.borrow_mut();
+            closed.push((uri, tab.title(), tab.session_bytes()));
+            if closed.len() > 25 {
+                closed.remove(0);
+            }
+        }
+        // Like most browsers: closing the current tab selects the one to its right, else left.
+        if self.notebook.current_page() == Some(n) && self.notebook.n_pages() > 1 {
+            let next = if n + 1 < self.notebook.n_pages() { n + 1 } else { n - 1 };
+            self.notebook.set_current_page(Some(next));
+        }
+        self.tabs.borrow_mut().retain(|t| !Rc::ptr_eq(t, tab));
+        self.notebook.remove_page(Some(n));
+        if let Some(v) = tab.view() {
+            v.try_close();
+            unsafe { v.destroy() };
+        }
+        crate::session::mark_dirty();
+    }
+
+    pub fn reopen_closed(self: &Rc<Self>) {
+        let Some((uri, title, session)) = self.closed.borrow_mut().pop() else {
+            self.toast("No closed tabs to reopen");
+            return;
+        };
+        let tab = Tab::new(self, self.private);
+        tab.set_lazy(&uri, &title, session);
+        self.attach_tab(&tab, None, true);
+        if tab.discarded.borrow().is_some() {
+            tab.restore();
+        }
+    }
+
+    pub fn select_relative(&self, delta: i32) {
+        let n = self.notebook.n_pages() as i32;
+        if n == 0 {
+            return;
+        }
+        let cur = self.notebook.current_page().unwrap_or(0) as i32;
+        self.notebook.set_current_page(Some(((cur + delta).rem_euclid(n)) as u32));
+    }
+
+    pub fn select_index(&self, i: i32) {
+        let n = self.notebook.n_pages() as i32;
+        let idx = if i < 0 || i >= n { n - 1 } else { i };
+        self.notebook.set_current_page(Some(idx.max(0) as u32));
+    }
+
+    pub fn move_tab(&self, delta: i32) {
+        if let Some(t) = self.current() {
+            let n = self.notebook.n_pages() as i32;
+            let cur = self.notebook.page_num(&t.root).unwrap_or(0) as i32;
+            self.notebook.reorder_child(&t.root, Some(((cur + delta).clamp(0, n - 1)) as u32));
+            self.resync_order();
+        }
+    }
+
+    // ---------- chrome sync ----------
+
+    pub fn tab_updated(&self, tab: &Rc<Tab>) {
+        if self.current().is_some_and(|c| Rc::ptr_eq(&c, tab)) {
+            self.sync_chrome();
+        }
+        crate::session::mark_dirty();
+    }
+
+    pub fn tab_progress(&self, tab: &Rc<Tab>) {
+        if !self.current().is_some_and(|c| Rc::ptr_eq(&c, tab)) {
+            return;
+        }
+        self.sync_progress(tab);
+    }
+
+    fn sync_progress(&self, tab: &Tab) {
+        let Some(v) = tab.view() else {
+            self.progress.hide();
+            return;
+        };
+        let p = v.estimated_load_progress();
+        if v.is_loading() && p < 1.0 {
+            self.progress.set_fraction(p.max(0.08));
+            self.progress.show();
+        } else {
+            self.progress.hide();
+        }
+        self.reload.set_image(Some(&gtk::Image::from_icon_name(
+            Some(if v.is_loading() { "process-stop-symbolic" } else { "view-refresh-symbolic" }),
+            gtk::IconSize::Button,
+        )));
+    }
+
+    fn sync_url(&self) {
+        let uri = self.current().map(|t| t.uri()).unwrap_or_default();
+        let shown = if uri.starts_with("kestrel://newtab") || uri == "about:blank" { String::new() } else { uri };
+        self.suppress_suggest.set(true);
+        self.url.set_text(&shown);
+        self.suppress_suggest.set(false);
+    }
+
+    pub fn sync_chrome(&self) {
+        let Some(tab) = self.current() else { return };
+        if !self.url.has_focus() {
+            self.sync_url();
+        }
+        let title = tab.title();
+        self.win.set_title(&if self.private { format!("{title} — Kestrel (Private)") } else { format!("{title} — Kestrel") });
+        let v = tab.view();
+        self.back.set_sensitive(v.as_ref().is_some_and(|v| v.can_go_back()));
+        self.fwd.set_sensitive(v.as_ref().is_some_and(|v| v.can_go_forward()));
+        let uri = tab.uri();
+        let starred = !uri.is_empty() && db::bookmark_for(&uri).is_some();
+        self.star.set_image(Some(&gtk::Image::from_icon_name(
+            Some(if starred { "starred-symbolic" } else { "non-starred-symbolic" }),
+            gtk::IconSize::Button,
+        )));
+        if starred {
+            self.star.style_context().add_class("active");
+        } else {
+            self.star.style_context().remove_class("active");
+        }
+        let secure = uri.starts_with("https://") || uri.starts_with("kestrel:");
+        let icon = if uri.starts_with("http://") { "security-low-symbolic" } else if secure { "security-high-symbolic" } else { "security-medium-symbolic" };
+        self.url.set_icon_from_icon_name(gtk::EntryIconPosition::Primary, if uri.is_empty() || uri.starts_with("kestrel:") { Some("system-search-symbolic") } else { Some(icon) });
+        self.sync_progress(&tab);
+        tab.show_badge();
+    }
+
+    pub fn focus_url(&self) {
+        self.url.grab_focus();
+    }
+
+    pub fn toast(&self, text: &str) {
+        self.toast_label.set_text(text);
+        self.toast_rev.show_all();
+        self.toast_rev.set_reveal_child(true);
+        let generation = self.toast_gen.get() + 1;
+        self.toast_gen.set(generation);
+        let rev = self.toast_rev.clone();
+        let me_gen = self.toast_gen.as_ptr();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(2600), move || {
+            // Only hide if no newer toast arrived.
+            if unsafe { *me_gen } == generation {
+                rev.set_reveal_child(false);
+            }
+        });
+    }
+
+    pub fn page_fullscreen(&self, on: bool) {
+        self.fullscreen_page.set(on);
+        if on {
+            self.toolbar.hide();
+            self.notebook.set_show_tabs(false);
+            self.win.fullscreen();
+        } else {
+            self.toolbar.show();
+            self.notebook.set_show_tabs(true);
+            self.win.unfullscreen();
+        }
+    }
+
+    pub fn toggle_fullscreen(&self) {
+        let fs = self.win.window().is_some_and(|w| w.state().contains(gdk::WindowState::FULLSCREEN));
+        if fs {
+            self.win.unfullscreen();
+            self.toolbar.show();
+        } else {
+            self.win.fullscreen();
+        }
+    }
+
+    // ---------- navigation ----------
+
+    pub fn go_back(&self) {
+        if let Some(v) = self.current().and_then(|t| t.view()) {
+            v.go_back();
+        }
+    }
+
+    pub fn go_forward(&self) {
+        if let Some(v) = self.current().and_then(|t| t.view()) {
+            v.go_forward();
+        }
+    }
+
+    pub fn navigate_input(self: &Rc<Self>, text: &str, new_tab: bool) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        if let Some(cmd) = text.strip_prefix(':') {
+            commands::run(self, cmd);
+            return;
+        }
+        let uri = resolve_input(text);
+        if new_tab {
+            let t = self.new_tab(&uri, true);
+            t.typed.set(true);
+        } else {
+            match self.current() {
+                Some(t) => {
+                    t.typed.set(true);
+                    t.load(&uri);
+                    if let Some(v) = t.view() {
+                        v.grab_focus();
+                    }
+                }
+                None => {
+                    self.new_tab(&uri, true);
+                }
+            }
+        }
+    }
+
+    fn run_act(self: &Rc<Self>, act: Act, new_tab: bool) {
+        match act {
+            Act::Open(u) => {
+                if new_tab {
+                    self.new_tab(&u, true);
+                } else if let Some(t) = self.current() {
+                    t.typed.set(true);
+                    t.load(&u);
+                    if let Some(v) = t.view() {
+                        v.grab_focus();
+                    }
+                } else {
+                    self.new_tab(&u, true);
+                }
+            }
+            Act::Tab(id) => {
+                for w in windows() {
+                    if let Some(t) = w.tab_by_id(id) {
+                        if let Some(n) = w.notebook.page_num(&t.root) {
+                            w.notebook.set_current_page(Some(n));
+                        }
+                        w.win.present();
+                    }
+                }
+            }
+            Act::Cmd(c) => commands::run(self, &c),
+        }
+    }
+
+    // ---------- suggestions ----------
+
+    fn fill_list(list: &gtk::ListBox, items: &[Suggestion]) {
+        for c in list.children() {
+            list.remove(&c);
+        }
+        for s in items {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            let kind = gtk::Label::new(Some(s.kind));
+            kind.style_context().add_class("kind");
+            kind.set_width_chars(9);
+            kind.set_xalign(0.0);
+            let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let t = gtk::Label::new(Some(&s.title));
+            t.set_xalign(0.0);
+            t.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            col.pack_start(&t, false, false, 0);
+            if !s.sub.is_empty() {
+                let sub = gtk::Label::new(Some(&s.sub));
+                sub.style_context().add_class("sub");
+                sub.set_xalign(0.0);
+                sub.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                col.pack_start(&sub, false, false, 0);
+            }
+            row.pack_start(&kind, false, false, 0);
+            row.pack_start(&col, true, true, 0);
+            list.add(&row);
+        }
+        list.show_all();
+        if let Some(r) = list.row_at_index(0) {
+            list.select_row(Some(&r));
+        }
+    }
+
+    fn update_suggestions(self: &Rc<Self>, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            self.suggest_pop.popdown();
+            return;
+        }
+        let mut out = Vec::new();
+        let resolved = resolve_input(text);
+        let is_search = !looks_like_url(text);
+        out.push(Suggestion {
+            kind: if is_search { "Search" } else { "Go" },
+            title: text.to_string(),
+            sub: if is_search { search_engine_name(text) } else { resolved.clone() },
+            action: Act::Open(resolved),
+        });
+        let lower = text.to_lowercase();
+        for w in windows() {
+            for t in w.tabs.borrow().iter() {
+                if out.len() > 3 {
+                    break;
+                }
+                if (t.title().to_lowercase().contains(&lower) || t.uri().to_lowercase().contains(&lower))
+                    && !self.current().is_some_and(|c| Rc::ptr_eq(&c, t))
+                {
+                    out.push(Suggestion { kind: "Tab", title: t.title(), sub: t.uri(), action: Act::Tab(t.id) });
+                }
+            }
+        }
+        for b in db::search_bookmarks(text, 4) {
+            out.push(Suggestion { kind: "Bookmark", title: b.title.clone(), sub: b.url.clone(), action: Act::Open(b.url) });
+        }
+        if !self.private || true {
+            for h in db::suggest(text, 8) {
+                if out.iter().any(|s| s.sub == h.url) {
+                    continue;
+                }
+                out.push(Suggestion {
+                    kind: "History",
+                    title: if h.title.is_empty() { display_uri(&h.url) } else { h.title.clone() },
+                    sub: h.url.clone(),
+                    action: Act::Open(h.url),
+                });
+                if out.len() >= 10 {
+                    break;
+                }
+            }
+        }
+        Self::fill_list(&self.suggest_list, &out);
+        *self.suggestions.borrow_mut() = out;
+        let width = self.url.allocated_width();
+        self.suggest_list.set_size_request(width - 16, -1);
+        self.suggest_pop.popup();
+        // Popover steals focus in GTK3; keep typing in the entry.
+        self.url.grab_focus_without_selecting();
+    }
+
+    // ---------- palette ----------
+
+    pub fn open_palette(self: &Rc<Self>, initial: &str) {
+        self.palette.show_all();
+        self.palette.set_reveal_child(true);
+        self.palette_entry.set_text(initial);
+        self.palette_entry.grab_focus_without_selecting();
+        self.palette_entry.set_position(-1);
+        self.update_palette(initial);
+    }
+
+    pub fn close_palette(&self) {
+        self.palette.set_reveal_child(false);
+        self.palette.hide();
+        if let Some(v) = self.current().and_then(|t| t.view()) {
+            v.grab_focus();
+        }
+    }
+
+    fn update_palette(self: &Rc<Self>, text: &str) {
+        let q = text.trim();
+        let mut out: Vec<Suggestion> = Vec::new();
+        let (cmd_only, q) = match q.strip_prefix(':') {
+            Some(r) => (true, r.trim()),
+            None => (false, q),
+        };
+        let ql = q.to_lowercase();
+        let fuzzy = |hay: &str| {
+            let h = hay.to_lowercase();
+            h.contains(&ql) || ql.split_whitespace().all(|w| h.contains(w))
+        };
+        for c in commands::list() {
+            if q.is_empty() || fuzzy_match(c.name, &ql) || fuzzy_match(&c.title.to_lowercase(), &ql) {
+                out.push(Suggestion { kind: "Command", title: c.title.to_string(), sub: format!(":{}  {}", c.name, c.keys), action: Act::Cmd(c.name.to_string()) });
+            }
+        }
+        if cmd_only {
+            // ":open foo", ":set key value" etc. typed in full
+            if q.contains(' ') {
+                out.insert(0, Suggestion { kind: "Run", title: format!(":{q}"), sub: String::new(), action: Act::Cmd(q.to_string()) });
+            }
+        } else {
+            if !q.is_empty() {
+                out.truncate(5);
+                let resolved = resolve_input(q);
+                out.insert(0, Suggestion {
+                    kind: if looks_like_url(q) { "Go" } else { "Search" },
+                    title: q.to_string(),
+                    sub: if looks_like_url(q) { resolved.clone() } else { search_engine_name(q) },
+                    action: Act::Open(resolved),
+                });
+            } else {
+                out.truncate(0);
+            }
+            for w in windows() {
+                for t in w.ordered_tabs() {
+                    if q.is_empty() || fuzzy(&t.title()) || fuzzy(&t.uri()) {
+                        out.push(Suggestion { kind: "Tab", title: t.title(), sub: t.uri(), action: Act::Tab(t.id) });
+                    }
+                }
+            }
+            if !q.is_empty() {
+                for b in db::search_bookmarks(q, 6) {
+                    out.push(Suggestion { kind: "Bookmark", title: b.title.clone(), sub: b.url.clone(), action: Act::Open(b.url) });
+                }
+                for h in db::suggest(q, 8) {
+                    if out.iter().any(|s| s.sub == h.url) {
+                        continue;
+                    }
+                    out.push(Suggestion { kind: "History", title: if h.title.is_empty() { display_uri(&h.url) } else { h.title }, sub: h.url.clone(), action: Act::Open(h.url) });
+                }
+            }
+        }
+        out.truncate(40);
+        Self::fill_list(&self.palette_list, &out);
+        *self.palette_items.borrow_mut() = out;
+    }
+
+    // ---------- find ----------
+
+    pub fn open_find(&self) {
+        self.findbar.show_all();
+        self.findbar.set_reveal_child(true);
+        self.find_entry.grab_focus();
+        if !self.find_entry.text().is_empty() {
+            self.find(&self.find_entry.text(), true);
+        }
+    }
+
+    pub fn close_find(&self) {
+        self.findbar.set_reveal_child(false);
+        if let Some(v) = self.current().and_then(|t| t.view()) {
+            if let Some(fc) = v.find_controller() {
+                fc.search_finish();
+            }
+            v.grab_focus();
+        }
+    }
+
+    fn find(&self, text: &str, _forward: bool) {
+        let Some(v) = self.current().and_then(|t| t.view()) else { return };
+        let Some(fc) = v.find_controller() else { return };
+        if text.is_empty() {
+            fc.search_finish();
+            self.find_label.set_text("");
+            return;
+        }
+        let mut opts = FindOptions::WRAP_AROUND;
+        if !text.chars().any(|c| c.is_uppercase()) {
+            opts |= FindOptions::CASE_INSENSITIVE;
+        }
+        let label = self.find_label.clone();
+        fc.connect_counted_matches(move |_, n| label.set_text(&format!("{n} matches")));
+        let label = self.find_label.clone();
+        fc.connect_failed_to_find_text(move |_| label.set_text("Not found"));
+        fc.count_matches(text, opts.bits(), 1000);
+        fc.search(text, opts.bits(), 1000);
+    }
+
+    pub fn find_next(&self, forward: bool) {
+        let Some(v) = self.current().and_then(|t| t.view()) else { return };
+        let Some(fc) = v.find_controller() else { return };
+        if fc.search_text().is_none() {
+            let t = self.find_entry.text();
+            if t.is_empty() {
+                return;
+            }
+            self.find(&t, true);
+            return;
+        }
+        if forward { fc.search_next() } else { fc.search_previous() }
+    }
+
+    // ---------- popovers ----------
+
+    fn popover_for(&self, relative: &impl IsA<gtk::Widget>) -> gtk::Popover {
+        let p = gtk::Popover::new(Some(relative));
+        p.style_context().add_class("kestrel-pop");
+        p
+    }
+
+    pub fn bookmark_popover(self: &Rc<Self>) {
+        let Some(tab) = self.current() else { return };
+        let uri = tab.uri();
+        if uri.is_empty() || uri.starts_with("kestrel:") {
+            return;
+        }
+        let existing = db::bookmark_for(&uri);
+        let id = existing.as_ref().map(|b| b.id).unwrap_or_else(|| db::add_bookmark(&uri, &tab.title(), ""));
+        let b = db::bookmark_for(&uri);
+        self.sync_chrome();
+        let pop = self.popover_for(&self.star);
+        let grid = gtk::Grid::new();
+        grid.set_row_spacing(6);
+        grid.set_column_spacing(8);
+        grid.set_margin_start(12);
+        grid.set_margin_end(12);
+        grid.set_margin_top(12);
+        grid.set_margin_bottom(12);
+        let head = gtk::Label::new(Some(if existing.is_some() { "Edit bookmark" } else { "Bookmark added" }));
+        head.set_xalign(0.0);
+        head.set_markup(&format!("<b>{}</b>", if existing.is_some() { "Edit bookmark" } else { "Bookmark added" }));
+        grid.attach(&head, 0, 0, 2, 1);
+        let mk = |row: i32, label: &str, val: &str| {
+            let l = gtk::Label::new(Some(label));
+            l.set_xalign(1.0);
+            let e = gtk::Entry::new();
+            e.set_text(val);
+            e.set_width_chars(34);
+            grid.attach(&l, 0, row, 1, 1);
+            grid.attach(&e, 1, row, 1, 1);
+            e
+        };
+        let b = b.unwrap_or(db::Bookmark { id, url: uri.clone(), title: tab.title(), folder: String::new(), keyword: String::new(), added: 0 });
+        let title = mk(1, "Name", &b.title);
+        let folder = mk(2, "Folder", &b.folder);
+        folder.set_placeholder_text(Some("e.g. Work/Tools"));
+        let keyword = mk(3, "Keyword", &b.keyword);
+        keyword.set_placeholder_text(Some("type it in the address bar to open"));
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let remove = gtk::Button::with_label("Remove");
+        let done = gtk::Button::with_label("Done");
+        done.style_context().add_class("suggested");
+        buttons.pack_end(&done, false, false, 0);
+        buttons.pack_end(&remove, false, false, 0);
+        grid.attach(&buttons, 0, 4, 2, 1);
+        pop.add(&grid);
+        let save = {
+            let (title, folder, keyword, uri) = (title.clone(), folder.clone(), keyword.clone(), uri.clone());
+            move || db::update_bookmark(id, &uri, &title.text(), folder.text().trim_matches('/'), keyword.text().trim())
+        };
+        let save = Rc::new(save);
+        let (s2, p2, me) = (save.clone(), pop.clone(), self.clone());
+        done.connect_clicked(move |_| {
+            s2();
+            p2.popdown();
+            me.sync_chrome();
+        });
+        let (p2, me) = (pop.clone(), self.clone());
+        remove.connect_clicked(move |_| {
+            db::delete_bookmark(id);
+            p2.popdown();
+            me.sync_chrome();
+            me.toast("Bookmark removed");
+        });
+        let s2 = save.clone();
+        title.connect_activate(move |_| s2());
+        let (s2, me, p2) = (save.clone(), self.clone(), pop.clone());
+        pop.connect_closed(move |_| {
+            if db::bookmark_for(&me.current().map(|t| t.uri()).unwrap_or_default()).is_some() {
+                s2();
+            }
+            let _ = &p2;
+            me.sync_chrome();
+        });
+        pop.show_all();
+        pop.popup();
+        title.grab_focus();
+    }
+
+    fn site_popover(self: &Rc<Self>) {
+        let Some(tab) = self.current() else { return };
+        let host = tab.host();
+        let pop = self.popover_for(&self.shield);
+        let bx = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        bx.set_margin_start(14);
+        bx.set_margin_end(14);
+        bx.set_margin_top(12);
+        bx.set_margin_bottom(12);
+        let uri = tab.uri();
+        let head = gtk::Label::new(None);
+        head.set_xalign(0.0);
+        let secure = if uri.starts_with("https://") { "Secure connection" } else if uri.starts_with("http://") { "Not secure — plain HTTP" } else { "" };
+        head.set_markup(&format!(
+            "<b>{}</b>\n<small>{}</small>",
+            glib::markup_escape_text(if host.is_empty() { "This page" } else { &host }),
+            glib::markup_escape_text(secure)
+        ));
+        bx.pack_start(&head, false, false, 0);
+        let s = settings::get();
+        if !host.is_empty() {
+            let toggle = |label: &str, key: &'static str, default: bool, after: Rc<dyn Fn(bool)>| {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                let l = gtk::Label::new(Some(label));
+                l.set_xalign(0.0);
+                let sw = gtk::Switch::new();
+                let cur = db::site_get(&host, key).map(|v| v == "1").unwrap_or(default);
+                sw.set_active(cur);
+                let host2 = host.clone();
+                let private = self.private;
+                sw.connect_state_set(move |_, on| {
+                    if !private {
+                        db::site_set(&host2, key, if on == default { None } else { Some(if on { "1" } else { "0" }) });
+                    }
+                    after(on);
+                    glib::Propagation::Proceed
+                });
+                row.pack_start(&l, true, true, 0);
+                row.pack_end(&sw, false, false, 0);
+                bx.pack_start(&row, false, false, 0);
+            };
+            let t = tab.clone();
+            toggle("Block ads and trackers", "adblock", s.adblock, Rc::new(move |on| {
+                if let Some(ucm) = t.ucm() {
+                    t.blocker_off.set(!on);
+                    crate::blocker::set_enabled(&ucm, on);
+                    if let Some(v) = t.view() {
+                        v.reload();
+                    }
+                }
+            }));
+            let t = tab.clone();
+            toggle("JavaScript", "javascript", s.javascript, Rc::new(move |_| {
+                *t.settings_host.borrow_mut() = String::new();
+                if let Some(v) = t.view() {
+                    v.reload();
+                }
+            }));
+            let t = tab.clone();
+            toggle("Keys go to the page (passthrough)", "passthrough", false, Rc::new(move |on| {
+                t.passthrough.set(on);
+                t.show_badge();
+            }));
+            let t = tab.clone();
+            toggle("WebRTC (calls)", "webrtc", s.webrtc, Rc::new(move |_| {
+                *t.settings_host.borrow_mut() = String::new();
+                if let Some(v) = t.view() {
+                    v.reload();
+                }
+            }));
+            // Autoplay
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let l = gtk::Label::new(Some("Autoplay"));
+            l.set_xalign(0.0);
+            let combo = gtk::ComboBoxText::new();
+            for (id, name) in [("allow", "Allow"), ("block-audible", "Block audible"), ("block", "Block all")] {
+                combo.append(Some(id), name);
+            }
+            let cur = db::site_get(&host, "autoplay").unwrap_or(s.autoplay.clone());
+            combo.set_active_id(Some(&cur));
+            let host2 = host.clone();
+            combo.connect_changed(move |c| {
+                if let Some(id) = c.active_id() {
+                    db::site_set(&host2, "autoplay", Some(&id));
+                }
+            });
+            row.pack_start(&l, true, true, 0);
+            row.pack_end(&combo, false, false, 0);
+            bx.pack_start(&row, false, false, 0);
+
+            // Permissions this site has
+            let perms: Vec<(String, String)> = db::site_all()
+                .into_iter()
+                .filter(|p| p.host == host && (p.key.starts_with("perm_") || p.key.starts_with("storage_access")))
+                .map(|p| (p.key, p.value))
+                .collect();
+            if !perms.is_empty() {
+                let l = gtk::Label::new(None);
+                l.set_markup("<small><b>Permissions</b></small>");
+                l.set_xalign(0.0);
+                bx.pack_start(&l, false, false, 4);
+                for (k, v) in perms {
+                    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                    let name = k.trim_start_matches("perm_").replace('_', " ");
+                    let l = gtk::Label::new(Some(&format!("{name}: {v}")));
+                    l.set_xalign(0.0);
+                    let b = gtk::Button::with_label("Reset");
+                    let (h, k2, row2) = (host.clone(), k.clone(), row.clone());
+                    b.connect_clicked(move |_| {
+                        db::site_set(&h, &k2, None);
+                        unsafe { row2.destroy() };
+                    });
+                    row.pack_start(&l, true, true, 0);
+                    row.pack_end(&b, false, false, 0);
+                    bx.pack_start(&row, false, false, 0);
+                }
+            }
+            let clear = gtk::Button::with_label("Clear cookies and site data");
+            let (h, me) = (host.clone(), self.clone());
+            clear.connect_clicked(move |_| {
+                crate::internal::clear_site_data(&h, me.private);
+                me.toast(&format!("Cleared data for {h}"));
+            });
+            bx.pack_start(&clear, false, false, 6);
+        }
+        let blocked = crate::blocker::status();
+        if let Some(n) = blocked.get("rules").and_then(|v| v.as_u64()) {
+            let l = gtk::Label::new(None);
+            l.set_markup(&format!("<small>Content blocker: {n} rules active</small>"));
+            l.set_xalign(0.0);
+            bx.pack_start(&l, false, false, 0);
+        }
+        pop.add(&bx);
+        let sh = self.shield.clone();
+        pop.connect_closed(move |_| sh.set_active(false));
+        pop.show_all();
+        pop.popup();
+    }
+
+    fn main_menu(self: &Rc<Self>) -> gtk::Popover {
+        let menu = gio::Menu::new();
+        let s1 = gio::Menu::new();
+        s1.append(Some("New tab\tCtrl+T"), Some("win.cmd::tab-new"));
+        s1.append(Some("New window\tCtrl+N"), Some("win.cmd::window-new"));
+        s1.append(Some("New private window\tCtrl+Shift+P"), Some("win.cmd::private"));
+        s1.append(Some("Reopen closed tab\tCtrl+Shift+T"), Some("win.cmd::undo"));
+        menu.append_section(None, &s1);
+        let s2 = gio::Menu::new();
+        s2.append(Some("Command palette\tCtrl+K"), Some("win.cmd::palette"));
+        s2.append(Some("Find in page\tCtrl+F"), Some("win.cmd::find"));
+        s2.append(Some("Translate page\tCtrl+Shift+L"), Some("win.cmd::translate"));
+        s2.append(Some("Reader view\tCtrl+Alt+R"), Some("win.cmd::reader"));
+        s2.append(Some("Print…\tCtrl+P"), Some("win.cmd::print"));
+        s2.append(Some("Save page as…\tCtrl+S"), Some("win.cmd::save"));
+        menu.append_section(None, &s2);
+        let s3 = gio::Menu::new();
+        s3.append(Some("History\tCtrl+H"), Some("win.cmd::history"));
+        s3.append(Some("Bookmarks\tCtrl+Shift+O"), Some("win.cmd::bookmarks"));
+        s3.append(Some("Downloads\tCtrl+J"), Some("win.cmd::downloads"));
+        s3.append(Some("Passwords"), Some("win.cmd::passwords"));
+        menu.append_section(None, &s3);
+        let s4 = gio::Menu::new();
+        s4.append(Some("Zoom in\tCtrl++"), Some("win.cmd::zoom-in"));
+        s4.append(Some("Zoom out\tCtrl+-"), Some("win.cmd::zoom-out"));
+        s4.append(Some("Reset zoom\tCtrl+0"), Some("win.cmd::zoom-reset"));
+        s4.append(Some("Full screen\tF11"), Some("win.cmd::fullscreen"));
+        s4.append(Some("Developer tools\tF12"), Some("win.cmd::inspector"));
+        menu.append_section(None, &s4);
+        let s5 = gio::Menu::new();
+        s5.append(Some("Settings"), Some("win.cmd::settings"));
+        s5.append(Some("Keyboard shortcuts"), Some("win.cmd::help"));
+        s5.append(Some("Quit\tCtrl+Q"), Some("win.cmd::quit"));
+        menu.append_section(None, &s5);
+        let pop = gtk::Popover::from_model(Some(&self.toolbar), &menu);
+        pop.style_context().add_class("kestrel-pop");
+        pop
+    }
+}
+
+/// Turn what was typed into a URL: addresses, keyword searches ("w kestrel"), bookmark
+/// keywords, local paths, or a search with the default engine.
+impl BrowserWindow {
+    pub fn chord_mut(&self) -> std::cell::RefMut<'_, String> {
+        self.chord.borrow_mut()
+    }
+    pub fn count_mut(&self) -> std::cell::RefMut<'_, String> {
+        self.count.borrow_mut()
+    }
+}
+
+pub fn resolve_input(text: &str) -> String {
+    let t = text.trim();
+    let s = settings::get();
+    if let Some(b) = db::bookmark_by_keyword(t) {
+        return b.url;
+    }
+    if let Some((kw, rest)) = t.split_once(' ') {
+        if let Some(tpl) = s.search_engines.get(kw) {
+            return tpl.replace("{}", &encode(rest.trim()));
+        }
+        if let Some(b) = db::bookmark_by_keyword(kw) {
+            if b.url.contains("%s") {
+                return b.url.replace("%s", &encode(rest.trim()));
+            }
+        }
+    }
+    if t.starts_with('/') || t.starts_with("~/") {
+        let p = if let Some(r) = t.strip_prefix("~/") { dirs::home_dir().unwrap_or_default().join(r) } else { t.into() };
+        return format!("file://{}", p.to_string_lossy());
+    }
+    if let Some(scheme) = t.split_once(':').map(|x| x.0) {
+        if ["http", "https", "file", "kestrel", "about", "data", "view-source", "mailto"].contains(&scheme) {
+            return t.to_string();
+        }
+    }
+    if looks_like_url(t) {
+        let host = t.split(['/', '?', '#']).next().unwrap_or("").split(':').next().unwrap_or("");
+        let scheme = if crate::tab::is_local_host(host) && (host.parse::<std::net::IpAddr>().is_ok() || host == "localhost" || t.contains(':')) {
+            "http"
+        } else {
+            "https"
+        };
+        return format!("{scheme}://{t}");
+    }
+    let tpl = s.search_engines.get(&s.search_engine).cloned().unwrap_or_else(|| "https://duckduckgo.com/?q={}".into());
+    tpl.replace("{}", &encode(t))
+}
+
+pub fn looks_like_url(t: &str) -> bool {
+    let t = t.trim();
+    if t.contains(' ') || t.is_empty() {
+        return false;
+    }
+    if t.contains("://") || t.starts_with("localhost") {
+        return true;
+    }
+    let host = t.split(['/', '?', '#']).next().unwrap_or("");
+    let host_no_port = host.split(':').next().unwrap_or("");
+    if host_no_port.parse::<std::net::IpAddr>().is_ok() {
+        return true;
+    }
+    if let Some(tld) = host_no_port.rsplit('.').next() {
+        if host_no_port.contains('.') && tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()) && !host_no_port.starts_with('.') {
+            return true;
+        }
+    }
+    false
+}
+
+fn search_engine_name(text: &str) -> String {
+    let s = settings::get();
+    if let Some((kw, _)) = text.split_once(' ') {
+        if let Some(tpl) = s.search_engines.get(kw) {
+            return format!("Search with {}", url::Url::parse(tpl).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default());
+        }
+    }
+    let tpl = s.search_engines.get(&s.search_engine).cloned().unwrap_or_default();
+    format!("Search with {}", url::Url::parse(&tpl).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string())).unwrap_or_default())
+}
+
+pub fn encode(s: &str) -> String {
+    percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()
+}
+
+pub fn fuzzy_match(hay: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if hay.contains(needle) {
+        return true;
+    }
+    // every word appears
+    if needle.split_whitespace().all(|w| hay.contains(w)) {
+        return true;
+    }
+    // subsequence for short commands
+    if needle.len() <= 6 && !needle.contains(' ') {
+        let mut it = hay.chars();
+        return needle.chars().all(|c| it.any(|h| h == c));
+    }
+    false
+}
+
+/// Additions to WebKit's page context menu.
+pub fn context_menu(tab: &Rc<Tab>, menu: &ContextMenu, hit: &HitTestResult) {
+    use webkit2gtk::ContextMenuAction as A;
+    // Replace "Open link in new window" with tab-based items.
+    let items = menu.items();
+    for item in items.iter() {
+        if matches!(item.stock_action(), A::OpenLinkInNewWindow | A::OpenImageInNewWindow | A::OpenVideoInNewWindow | A::OpenAudioInNewWindow | A::OpenFrameInNewWindow) {
+            menu.remove(item);
+        }
+    }
+    let Some(win) = tab.window() else { return };
+    let mk = |label: &str, action: &str, target: &str| {
+        let a = win.win.lookup_action(action.trim_start_matches("win."));
+        a.map(|a| ContextMenuItem::from_gaction(&a, label, Some(&target.to_variant())))
+    };
+    let mut pos = 0;
+    if let Some(link) = hit.link_uri().filter(|_| hit.context_is_link()) {
+        for (label, action) in [("Open link in new tab", "open-tab"), ("Open link in background tab", "open-bg"), ("Open link in private window", "open-private")] {
+            if let Some(i) = mk(label, action, &link) {
+                menu.insert(&i, pos);
+                pos += 1;
+            }
+        }
+        menu.insert(&ContextMenuItem::new_separator(), pos);
+    }
+    if hit.context_is_image() {
+        if let Some(img) = hit.image_uri() {
+            if let Some(i) = mk("Open image in new tab", "open-tab", &img) {
+                menu.append(&i);
+            }
+        }
+    }
+    if hit.context_is_selection() {
+        if let Some(i) = mk("Search for selection", "cmd", "search-selection") {
+            menu.append(&i);
+        }
+    }
+    if !hit.context_is_link() && !hit.context_is_editable() && !hit.context_is_image() {
+        menu.append(&ContextMenuItem::new_separator());
+        for (label, cmd) in [("Translate page", "translate"), ("Reader view", "reader"), ("Bookmark page", "bookmark"), ("Copy page address", "yank"), ("View page source", "view-source")] {
+            if let Some(i) = mk(label, "cmd", cmd) {
+                menu.append(&i);
+            }
+        }
+    }
+    let _ = js_str("");
+    let _ = engine::WORLD;
+}

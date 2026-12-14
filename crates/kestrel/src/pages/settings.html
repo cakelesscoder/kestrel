@@ -1,0 +1,154 @@
+<style>
+.layout{display:grid;grid-template-columns:200px 1fr;gap:28px}
+nav{position:sticky;top:30px;align-self:start}
+nav a{display:block;padding:7px 12px;border-radius:9px;color:var(--muted)}
+nav a:hover{background:var(--surface2);color:var(--fg);text-decoration:none}
+section{scroll-margin-top:24px}
+.set{display:flex;align-items:center;gap:16px;padding:12px 14px;border-radius:10px}
+.set + .set{border-top:1px solid var(--border)}
+.set .grow{flex:1}
+.set .d{color:var(--muted);font-size:12.5px;margin-top:2px}
+.set input[type=text],.set input[type=number]{width:280px}
+.sw{position:relative;width:40px;height:22px;flex:none;appearance:none;-webkit-appearance:none;background:var(--surface2);border:1px solid var(--border);border-radius:20px;cursor:pointer;transition:background .15s;padding:0}
+.sw::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--fg);transition:transform .15s}
+.sw:checked{background:var(--accent);border-color:var(--accent)}
+.sw:checked::after{transform:translateX(18px);background:var(--on-accent)}
+input[type=range]{accent-color:var(--accent);width:220px}
+.eng{display:grid;grid-template-columns:70px 1fr 32px;gap:8px;margin-bottom:6px}
+.eng input{width:100%}
+.note{font-size:12.5px;color:var(--accent);margin-top:4px}
+</style>
+<div class=wrap>
+<h1>Settings</h1><div class=sub id=ver></div>
+<div class=layout style="margin-top:24px">
+<nav><a href="#general">General</a><a href="#appearance">Appearance</a><a href="#privacy">Privacy &amp; security</a><a href="#search">Search</a><a href="#keys">Keyboard &amp; tabs</a><a href="#language">Language &amp; translation</a><a href="#engine">Engine</a><a href="#sites">Site settings</a></nav>
+<div id=main></div>
+</div></div>
+<script>
+let S = {}, info = {};
+const sections = [
+  ['general', 'General', [
+    ['restore_session', 'bool', 'Reopen tabs from last time', 'Tabs come back unloaded, so starting stays fast.'],
+    ['homepage', 'text', 'New tab / home page'],
+    ['download_dir', 'text', 'Download folder'],
+    ['ask_download_location', 'bool', 'Ask where to save each download'],
+  ]],
+  ['appearance', 'Appearance', [
+    ['use_pywal', 'bool', 'Use Pywal colours', 'Follows <code>wal</code> live: change the wallpaper and Kestrel recolours.'],
+    ['accent', 'color', 'Accent colour (when Pywal is off)'],
+    ['opacity', 'range', 'Window opacity', 'Below 100% the desktop shows through the browser\'s own surfaces and internal pages.', 30, 100],
+    ['blur', 'blur', 'Blur behind the window (niri)'],
+    ['newtab_wallpaper', 'bool', 'Blurred wallpaper on the new tab page'],
+    ['prefer_dark_pages', 'bool', 'Ask websites for their dark style'],
+    ['compact', 'bool', 'Compact toolbar and tabs'],
+    ['default_zoom', 'select', 'Default zoom', '', [[0.8, '80%'], [0.9, '90%'], [1, '100%'], [1.1, '110%'], [1.25, '125%'], [1.5, '150%']]],
+  ]],
+  ['privacy', 'Privacy & security', [
+    ['adblock', 'bool', 'Block ads and trackers', 'uBlock-derived lists compiled into WebKit\'s native content blocker — no extension, almost no CPU.'],
+    ['__lists', 'lists', 'Block lists'],
+    ['itp', 'bool', 'Intelligent Tracking Prevention', 'WebKit\'s anti-tracking: cookies of known trackers are partitioned and purged.'],
+    ['block_third_party_cookies', 'bool', 'Block third-party cookies'],
+    ['https_only', 'bool', 'HTTPS-only', 'Upgrade every address to HTTPS; you\'re asked before using plain HTTP.'],
+    ['strip_tracking_params', 'bool', 'Remove tracking parameters from links', 'utm_*, fbclid, gclid… using the ClearURLs rules.'],
+    ['webrtc', 'bool', 'WebRTC (video calls)', 'Off by default: it can reveal your local IP address. Turn on per site from the shield menu.'],
+    ['autoplay', 'select', 'Autoplay', '', [['allow', 'Allow'], ['block-audible', 'Block audible'], ['block', 'Block all']]],
+    ['javascript', 'bool', 'JavaScript'],
+    ['password_manager', 'bool', 'Offer to save passwords', 'Stored in your system keyring (KWallet / GNOME Keyring), never in a Kestrel file. <a href="#" data-url="kestrel://passwords">Manage passwords</a>'],
+    ['user_agent', 'text', 'User agent (blank = default)'],
+    ['__clear', 'clear', 'Clear browsing data'],
+  ]],
+  ['search', 'Search', [
+    ['search_engine', 'engine', 'Default search engine'],
+    ['__engines', 'engines', 'Keyword searches', 'Type the keyword then your search: <code>w kestrel</code>, <code>gh niri</code>. <code>{}</code> marks where the search goes.'],
+  ]],
+  ['keys', 'Keyboard & tabs', [
+    ['vim_keys', 'bool', 'Single-key commands', 'qutebrowser-style keys when you\'re not typing: <b>f</b> hints, <b>j/k</b> scroll, <b>d</b> close… <a href="#" data-url="kestrel://help">All shortcuts</a>'],
+    ['hint_chars', 'text', 'Hint letters'],
+    ['tab_position', 'select', 'Tabs', '', [['top', 'On top'], ['left', 'On the left (vertical)']]],
+    ['discard_after_min', 'number', 'Unload unused tabs after (minutes, 0 = never)', 'Unloaded tabs keep their place and history and come back when you click them.'],
+  ]],
+  ['language', 'Language & translation', [
+    ['languages', 'list', 'Preferred languages for websites', 'Comma-separated, most preferred first, e.g. <code>en-AU, en, de</code>'],
+    ['spellcheck', 'bool', 'Check spelling while typing'],
+    ['translate_target', 'lang', 'Translate pages into', 'Translation runs on this computer with Firefox\'s translation models (downloaded once per language pair, ~40 MB). Pages are never sent anywhere.'],
+    ['translate_endpoint', 'text', 'LibreTranslate server (optional)', 'Used only for language pairs without an on-device model, e.g. one on your own NAS.'],
+  ]],
+  ['engine', 'Engine', [
+    ['hardware_acceleration', 'select', 'Hardware acceleration', '', [['on-demand', 'On'], ['never', 'Off (software)']]],
+    ['developer_tools', 'bool', 'Developer tools (F12)'],
+    ['__features', 'features', 'Web platform features'],
+  ]],
+];
+const val = (k) => S[k];
+const set = async (k, v) => { try { await K.call('settings.set', { key: k, value: v }); S[k] = v; K.toast('Saved'); } catch (e) { K.toast(e.message); } };
+const ctl = ([k, type, label, desc = '', opts]) => {
+  let c = '';
+  if (type === 'bool') c = `<input type=checkbox class=sw data-k=${k} ${val(k) ? 'checked' : ''}>`;
+  else if (type === 'text') c = `<input type=text data-k=${k} value="${K.esc(val(k))}">`;
+  else if (type === 'number') c = `<input type=number min=0 data-k=${k} data-num=1 value="${K.esc(val(k))}" style="width:90px">`;
+  else if (type === 'color') c = `<input type=color data-k=${k} value="${K.esc(val(k))}">`;
+  else if (type === 'list') c = `<input type=text data-k=${k} data-list=1 value="${K.esc((val(k) || []).join(', '))}">`;
+  else if (type === 'range') c = `<input type=range min=${opts} max=100 data-k=${k} data-num=1 value="${val(k)}"><span class=muted id=rv-${k}>${val(k)}%</span>`;
+  else if (type === 'select') c = `<select data-k=${k} ${typeof opts[0][0] === 'number' ? 'data-num=1' : ''}>${opts.map(([v, n]) => `<option value="${v}" ${String(val(k)) === String(v) ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+  else if (type === 'engine') c = `<select data-k=${k}>${Object.keys(S.search_engines).map((e) => `<option value="${e}" ${val(k) === e ? 'selected' : ''}>${K.esc(K.host(S.search_engines[e]))} (${e})</option>`).join('')}</select>`;
+  else if (type === 'lang') c = `<select data-k=${k} id=langsel><option value="${K.esc(val(k))}">${K.esc(val(k))}</option></select>`;
+  else if (type === 'blur') {
+    if (!info.niri) return `<div class=set><div class=grow>${label}<div class=d>Kestrel sets this on niri. On other desktops, use the compositor's own blur rules (app id <code>kestrel</code>).</div></div></div>`;
+    c = `<select id=blurmode>${[['off', 'Off'], ['windows', 'Windows behind'], ['wallpaper', 'Wallpaper only']].map(([v, n]) => `<option value=${v} ${S.blur === v ? 'selected' : ''}>${n}</option>`).join('')}</select><input type=range id=blurstr min=1 max=5 value="${S.blur_strength}" style="width:100px" title="Strength">`;
+    desc = 'Needs opacity below 100%. Writes <code>~/.config/niri/kestrel.kdl</code> (checked with <code>niri validate</code>).<div class=note id=blurnote></div>';
+  } else if (type === 'lists') {
+    const b = info.blocker || {};
+    const lists = (b.lists || []).map((l) => `${K.esc(l.name)}: ${(l.rules || 0).toLocaleString()} rules${l.updated ? ', updated ' + K.ago(l.updated) : ''}${l.error ? ' — <span style="color:#e06c75">' + K.esc(l.error) + '</span>' : ''}`).join('<br>');
+    return `<div class=set><div class=grow>${label}<div class=d>${lists || 'Loading lists…'}${b.clearurls_providers ? '<br>ClearURLs: ' + b.clearurls_providers + ' providers' : ''}</div></div><button id=upd>Update now</button></div>`;
+  } else if (type === 'clear') {
+    return `<div class=set><div class=grow>${label}<div class=d><label><input type=checkbox id=c-history checked> History</label> &nbsp; <label><input type=checkbox id=c-cookies> Cookies &amp; site data</label> &nbsp; <label><input type=checkbox id=c-cache checked> Cache</label> &nbsp; from <select id=c-since><option value=3600>the last hour</option><option value=86400>today</option><option value=0>all time</option></select></div></div><button class=danger id=doclear>Clear</button></div>`;
+  } else if (type === 'engines') {
+    return `<div class=set style="display:block"><div>${label}<div class=d>${desc}</div></div><div id=engines style="margin-top:10px">${Object.entries(S.search_engines).map(([kw, u]) => `<div class=eng><input value="${K.esc(kw)}" data-kw><input value="${K.esc(u)}" data-url><button class=ghost data-rm>✕</button></div>`).join('')}</div><button id=addeng>Add</button> <button class=primary id=saveeng>Save keywords</button></div>`;
+  } else if (type === 'features') {
+    const f = info.features || [];
+    return `<div class=set style="display:block"><div>${label}<div class=d>WebKit feature switches. Changes apply to new tabs. WebGPU lets games and 3D apps use your GPU directly.</div></div><div style="margin-top:10px">${f.length ? f.map((x) => `<div class=set style="padding:7px 0"><div class=grow>${K.esc(x.name || x.id)} <span class=muted style="font-size:12px">${K.esc(x.id)} · ${['embedder','unstable','internal','developer','testable','preview','stable','mature'][x.status] || x.status}</span></div><input type=checkbox class=sw data-feature="${K.esc(x.id)}" ${x.enabled ? 'checked' : ''}></div>`).join('') : '<span class=muted>None reported by this WebKit build.</span>'}</div></div>`;
+  }
+  return `<div class=set><div class=grow>${label}${desc ? `<div class=d>${desc}</div>` : ''}</div>${c}</div>`;
+};
+const render = () => {
+  K.$('#main').innerHTML = sections.map(([id, title, items]) => `<section id=${id}><h2>${title}</h2><div class=card>${items.map(ctl).join('')}</div></section>`).join('') +
+    `<section id=sites><h2>Site settings</h2><div class=card>${(info.sites || []).length ? info.sites.map((s) => `<div class=set><div class=grow>${K.esc(s.host)} <span class=muted>· ${K.esc(s.key.replace(/^perm_/, '').replace(/_/g, ' '))} = ${K.esc(s.value)}</span></div><button class=ghost data-site="${K.esc(s.host)}" data-key="${K.esc(s.key)}">Remove</button></div>`).join('') : '<div class=empty>No site exceptions yet. Use the shield button in the toolbar.</div>'}</div></section>`;
+  if (location.hash) { const el = document.querySelector(location.hash); if (el) el.scrollIntoView(); }
+  K.call('translate.languages').then((langs) => {
+    const sel = K.$('#langsel'); if (!sel) return;
+    sel.innerHTML = langs.map((l) => `<option value="${l.code}" ${l.code === S.translate_target ? 'selected' : ''}>${K.esc(l.name)}</option>`).join('');
+  }).catch(() => {});
+};
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.k) {
+    let v = t.type === 'checkbox' ? t.checked : t.value;
+    if (t.dataset.num) v = Number(v);
+    if (t.dataset.list) v = v.split(',').map((x) => x.trim()).filter(Boolean);
+    set(t.dataset.k, v);
+  }
+  if (t.dataset.feature) K.call('engine.feature', { id: t.dataset.feature, enabled: t.checked }).then(() => K.toast('Applies to new tabs'));
+  if (t.id === 'blurmode' || t.id === 'blurstr') {
+    K.call('blur.set', { mode: K.$('#blurmode').value, strength: +K.$('#blurstr').value }).then((note) => { K.$('#blurnote').textContent = note || 'Applied.'; }).catch((err) => { K.$('#blurnote').textContent = err.message; });
+  }
+});
+document.addEventListener('input', (e) => { if (e.target.type === 'range' && e.target.dataset.k) { const l = K.$('#rv-' + e.target.dataset.k); if (l) l.textContent = e.target.value + '%'; } });
+document.addEventListener('click', async (e) => {
+  const t = e.target;
+  if (t.id === 'upd') { K.call('lists.update'); K.toast('Updating block lists…'); }
+  if (t.id === 'doclear') {
+    const s = +K.$('#c-since').value;
+    await K.call('data.clear', { history: K.$('#c-history').checked, cookies: K.$('#c-cookies').checked, cache: K.$('#c-cache').checked, since: s ? Math.floor(Date.now() / 1000) - s : 0 });
+    K.toast('Cleared');
+  }
+  if (t.id === 'addeng') K.$('#engines').insertAdjacentHTML('beforeend', '<div class=eng><input data-kw placeholder=kw><input data-url placeholder="https://example.com/search?q={}"><button class=ghost data-rm>✕</button></div>');
+  if (t.dataset.rm !== undefined && t.closest('.eng')) t.closest('.eng').remove();
+  if (t.id === 'saveeng') {
+    const m = {};
+    K.$$('#engines .eng').forEach((r) => { const kw = r.querySelector('[data-kw]').value.trim(), u = r.querySelector('[data-url]').value.trim(); if (kw && u.includes('{}')) m[kw] = u; });
+    await set('search_engines', m);
+  }
+  if (t.dataset.site) { await K.call('site.delete', { host: t.dataset.site, key: t.dataset.key }); t.closest('.set').remove(); }
+});
+K.call('settings.get').then((d) => { S = d.settings; info = d; K.$('#ver').textContent = 'Kestrel ' + d.version + (d.pywal ? ' · Pywal colours' : ''); render(); });
+</script>

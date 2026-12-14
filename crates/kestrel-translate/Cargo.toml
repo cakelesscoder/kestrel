@@ -1,0 +1,18 @@
+[package]
+name = "kestrel-translate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "On-device page translation for Kestrel (Firefox Translations models via fxtranslate)"
+
+[dependencies]
+# Pinned exactly: a pure-Rust port of Firefox's Bergamot/Marian engine (MPL-2.0).
+#  fast          = native int8 SIMD gemm (gemmology) + mmap'd weights
+#  net           = Remote Settings discovery + verified download cache (ureq 2 / rustls)
+#  threads       = data-parallel batch translation sharing one copy of the weights
+#  icu-segmenter = Unicode sentence splitting (CJK-capable)
+fxtranslate = { version = "=0.5.0", default-features = false, features = ["fast", "net", "threads", "icu-segmenter"] }
+whatlang = "0.16"
+# Same major as fxtranslate's own HTTP client, so only one ureq/rustls is linked.
+ureq = { version = "2", features = ["json"] }
+serde_json = "1"
