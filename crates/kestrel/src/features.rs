@@ -14,7 +14,7 @@ use crate::wk::*;
 use webkit2gtk::{UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime, UserStyleLevel, UserStyleSheet, WebView};
 
 const READABILITY: &str = include_str!("js/Readability.js");
-const TRANSLATE_JS: &str = include_str!("js/translate.js");
+const TRANSLATE_JS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../kestrel-translate/js/translate.js"));
 
 thread_local! {
     static VAULT: RefCell<Option<Result<kestrel_vault::Vault, String>>> = const { RefCell::new(None) };
@@ -59,6 +59,14 @@ fn origin_of(uri: &str) -> Option<String> {
 // ---------- hooks ----------
 
 pub fn attach(tab: &Rc<Tab>, _view: &WebView, ucm: &UserContentManager) {
+    // Translated pages report new content (infinite scroll etc.) here.
+    ucm.register_script_message_handler_in_world("kestrelTranslate", engine::WORLD);
+    let weak = Rc::downgrade(tab);
+    ucm.connect_script_message_received(Some("kestrelTranslate"), move |_, _| {
+        if let Some(t) = weak.upgrade() {
+            translate_pending(&t);
+        }
+    });
     if settings::get().password_manager && !tab.private {
         ucm.register_script_message_handler_in_world("kestrelPw", engine::WORLD);
         ucm.add_script(&UserScript::for_world(

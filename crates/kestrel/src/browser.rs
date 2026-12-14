@@ -319,17 +319,10 @@ impl BrowserWindow {
 
         // Address bar
         let w2 = w.clone();
-        self.url.connect_activate(move |e| {
-            let Some(me) = w2.upgrade() else { return };
-            let sel = me.suggest_list.selected_row().map(|r| r.index() as usize);
-            let act = sel.and_then(|i| me.suggestions.borrow().get(i).map(|s| s.action.clone()));
-            me.suggest_pop.popdown();
-            match act {
-                Some(a) if me.suggest_list.selected_row().is_some_and(|r| r.index() > 0) => me.run_act(a, false),
-                _ => {
-                    let text = e.text().to_string();
-                    me.navigate_input(&text, false);
-                }
+        let w2 = w.clone();
+        self.url.connect_activate(move |_| {
+            if let Some(me) = w2.upgrade() {
+                me.url_go(false);
             }
         });
         let w2 = w.clone();
@@ -344,6 +337,11 @@ impl BrowserWindow {
         self.url.connect_key_press_event(move |_, ev| {
             let Some(me) = w2.upgrade() else { return glib::Propagation::Proceed };
             let key = ev.keyval();
+            if key == gdk::keys::constants::Return || key == gdk::keys::constants::KP_Enter {
+                let alt = ev.state().contains(gdk::ModifierType::MOD1_MASK);
+                me.url_go(alt);
+                return glib::Propagation::Stop;
+            }
             if me.suggest_pop.is_visible() {
                 let n = me.suggestions.borrow().len() as i32;
                 let cur = me.suggest_list.selected_row().map(|r| r.index()).unwrap_or(0);
@@ -454,8 +452,8 @@ impl BrowserWindow {
                 me.close_find();
                 return glib::Propagation::Stop;
             }
-            if ev.keyval() == gdk::keys::constants::Return && ev.state().contains(gdk::ModifierType::SHIFT_MASK) {
-                me.find_next(false);
+            if ev.keyval() == gdk::keys::constants::Return || ev.keyval() == gdk::keys::constants::KP_Enter {
+                me.find_next(!ev.state().contains(gdk::ModifierType::SHIFT_MASK));
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
@@ -500,6 +498,10 @@ impl BrowserWindow {
             let n = me.palette_items.borrow().len() as i32;
             let cur = me.palette_list.selected_row().map(|r| r.index()).unwrap_or(0);
             let ctrl = ev.state().contains(gdk::ModifierType::CONTROL_MASK);
+            if key == gdk::keys::constants::Return || key == gdk::keys::constants::KP_Enter {
+                me.palette_entry.emit_activate();
+                return glib::Propagation::Stop;
+            }
             let next = match key {
                 gdk::keys::constants::Down | gdk::keys::constants::Tab => Some((cur + 1).min(n - 1)),
                 gdk::keys::constants::Up | gdk::keys::constants::ISO_Left_Tab => Some((cur - 1).max(0)),
@@ -862,6 +864,10 @@ impl BrowserWindow {
             return;
         }
         if let Some(cmd) = text.strip_prefix(':') {
+            self.sync_url();
+            if let Some(v) = self.current().and_then(|t| t.view()) {
+                v.grab_focus();
+            }
             commands::run(self, cmd);
             return;
         }
@@ -911,6 +917,20 @@ impl BrowserWindow {
                 }
             }
             Act::Cmd(c) => commands::run(self, &c),
+        }
+    }
+
+    /// Enter in the address bar: the highlighted suggestion, or what was typed. Alt+Enter opens a new tab.
+    fn url_go(self: &Rc<Self>, new_tab: bool) {
+        let selected = if self.suggest_pop.is_visible() { self.suggest_list.selected_row().map(|r| r.index() as usize) } else { None };
+        let act = selected.filter(|i| *i > 0).and_then(|i| self.suggestions.borrow().get(i).map(|s| s.action.clone()));
+        self.suggest_pop.popdown();
+        match act {
+            Some(a) => self.run_act(a, new_tab),
+            None => {
+                let text = self.url.text().to_string();
+                self.navigate_input(&text, new_tab);
+            }
         }
     }
 

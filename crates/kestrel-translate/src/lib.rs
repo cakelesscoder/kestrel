@@ -204,13 +204,12 @@ impl Engine {
                 }
             }
         }
-        if let Some(ep) = lock(&self.inner.remote).clone() {
-            if let Ok(list) = libre::languages(&ep) {
+        if let Some(ep) = lock(&self.inner.remote).clone()
+            && let Ok(list) = libre::languages(&ep) {
                 for (c, n) in list {
                     map.entry(c).or_insert(n);
                 }
             }
-        }
         if map.is_empty() {
             return Err(match records {
                 Err(e) => e,
@@ -357,11 +356,10 @@ impl Engine {
     /// Model records: memory → fresh disk copy → network → stale disk copy.
     fn records(&self, allow_network: bool) -> Result<Arc<Vec<Record>>, String> {
         let mut slot = lock(&self.inner.records);
-        if let Some((r, at)) = slot.as_ref() {
-            if !allow_network || at.elapsed() < RECORDS_MAX_AGE {
+        if let Some((r, at)) = slot.as_ref()
+            && (!allow_network || at.elapsed() < RECORDS_MAX_AGE) {
                 return Ok(r.clone());
             }
-        }
         let path = self.inner.cache_dir.join(RECORDS_FILE);
         let disk_age = std::fs::metadata(&path)
             .and_then(|m| m.modified())
@@ -371,13 +369,12 @@ impl Engine {
             let s = std::fs::read_to_string(p).ok()?;
             parse_records(&s).ok().filter(|r| !r.is_empty())
         };
-        if disk_age.is_some_and(|a| a < RECORDS_MAX_AGE) || (!allow_network && disk_age.is_some()) {
-            if let Some(r) = from_disk(&path) {
+        if (disk_age.is_some_and(|a| a < RECORDS_MAX_AGE) || (!allow_network && disk_age.is_some()))
+            && let Some(r) = from_disk(&path) {
                 let r = Arc::new(r);
                 *slot = Some((r.clone(), Instant::now()));
                 return Ok(r);
             }
-        }
         if !allow_network {
             return Err("Translation model list not downloaded yet".into());
         }
@@ -554,11 +551,10 @@ fn evict_lru(st: &mut State) -> Vec<Loaded> {
 fn load_model(files: &ModelFiles) -> Result<Model, String> {
     // Memory-mapped weights: file-backed pages, cheaper RSS and instantly freed.
     let mut m = FxEngine::load_mmapped(&files.model, &files.src_vocab, &files.trg_vocab)?;
-    if let Some(lex) = &files.lex {
-        if let Ok(s) = Shortlist::load(lex) {
+    if let Some(lex) = &files.lex
+        && let Ok(s) = Shortlist::load(lex) {
             m = m.with_shortlist(s);
         }
-    }
     Ok(Model(m))
 }
 
@@ -704,7 +700,7 @@ fn run_leg(
         }
     } else {
         std::thread::scope(|s| {
-            let handles: Vec<_> = (0..n).map(|_| s.spawn(&worker)).collect();
+            let handles: Vec<_> = (0..n).map(|_| s.spawn(worker)).collect();
             for h in handles {
                 for (j, o) in h.join().expect("translation worker panicked") {
                     results[j] = Some(o);

@@ -16,3 +16,10 @@ panic = "abort"
 
 [profile.dev]
 debug = 1
+
+# Translation is unusably slow unoptimised.
+[profile.dev.package.fxtranslate]
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 1
