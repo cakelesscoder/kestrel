@@ -54,12 +54,23 @@ ready for daily use.
 - Bookmarks with folders and keywords; import from Firefox/LibreWolf/Zen/Chromium/Chrome/
   Brave/Vivaldi or HTML; history with search; downloads page with live progress.
 
-**Look**
-- Pywal colours throughout (chrome, internal pages, hints), live when `wal` re-runs.
-- Opacity slider for see-through chrome and internal pages; on niri, Settings writes
-  `~/.config/niri/kestrel.kdl` for blur behind the window (windows behind or wallpaper
-  only), checked with `niri validate`, same method as another app and another app.
-- Blurred wallpaper new-tab page with clock and top sites; tabs on top or vertical.
+**Look** (`kestrel://appearance`)
+- Themes are five colours: background, panels, text and two
+  accents. Presets: Midnight, Cinema, Graphite, Nord, Forest, Rose, Dusk, Ocean, Ember,
+  Daylight, Paper. Pywal (pick which wal colours are the accents, or let it choose a second
+  accent that contrasts in hue) or your own five colours, plus accent overrides. Accents are
+  kept readable automatically. Both accents are used throughout: gradient tab indicator and
+  loading bar, hints, palette, infobars, internal pages.
+- Background: solid, blurred Pywal wallpaper drawn in the window (blur and dim), or
+  see-through to the desktop with a tint. On niri, Kestrel writes `~/.config/niri/kestrel.kdl`
+  for compositor blur (windows behind or wallpaper only), checked with `niri validate`.
+- Separate transparency for the tab panel, toolbar, popups and page cards.
+- Tabs on any side; pill, underline, card or flat; indicator on any side (or fill) in
+  accent, accent 2 or gradient, any thickness; min/max width, vertical bar width, height,
+  radius, gap; close button always/on hover/selected only/never; icons; separator.
+- Address bar on top or bottom; filled, outline or minimal; height, radius, max width
+  (centred), text size; choose which toolbar buttons show; tabs and toolbar in one row.
+- Corner radius and font scale for everything.
 
 ## What WebKitGTK can't do (yet), and what Kestrel does about it
 
