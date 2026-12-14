@@ -38,20 +38,14 @@ pub struct Settings {
     pub ask_download_location: bool,
 
     // Tabs & keys
-    /// "top" or "left".
-    pub tab_position: String,
     /// Single-key commands (qutebrowser-style) when not typing in a page.
     pub vim_keys: bool,
     /// Unload tabs not looked at for this many minutes (0 = never).
     pub discard_after_min: u32,
     pub hint_chars: String,
 
-    // Appearance
-    pub use_pywal: bool,
-    /// Used when Pywal colours aren't available: "#rrggbb".
-    pub accent: String,
-    /// Opacity of the browser's own surfaces, 30–100. Below 100 the desktop shows through.
-    pub opacity: u8,
+    // Appearance (theme, transparency, layout): see `Appearance`.
+    pub appearance: Appearance,
     /// niri blur behind the window: "off" | "windows" | "wallpaper".
     pub blur: String,
     pub blur_strength: u8,
@@ -59,9 +53,6 @@ pub struct Settings {
     pub prefer_dark_pages: bool,
     pub default_zoom: f64,
     pub smooth_scrolling: bool,
-    pub compact: bool,
-    /// Blurred Pywal wallpaper behind the new-tab page.
-    pub newtab_wallpaper: bool,
 
     // Privacy & security
     pub adblock: bool,
@@ -126,20 +117,15 @@ impl Default for Settings {
             search_engines: engines,
             download_dir,
             ask_download_location: false,
-            tab_position: "top".into(),
             vim_keys: true,
             discard_after_min: 30,
             hint_chars: "asdfghjkl".into(),
-            use_pywal: true,
-            accent: "#7aa2f7".into(),
-            opacity: 100,
+            appearance: Appearance::default(),
             blur: "off".into(),
             blur_strength: 3,
             prefer_dark_pages: true,
             default_zoom: 1.0,
             smooth_scrolling: true,
-            compact: false,
-            newtab_wallpaper: true,
             adblock: true,
             itp: true,
             block_third_party_cookies: true,
@@ -197,7 +183,7 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     SETTINGS.with(|s| {
         let mut s = s.borrow_mut();
         f(&mut s);
-        s.opacity = s.opacity.clamp(30, 100);
+        s.appearance.clamp();
         if let Ok(text) = serde_json::to_vec_pretty(&*s) {
             let tmp = path().with_extension("json.tmp");
             if std::fs::write(&tmp, text).is_ok() {
@@ -218,4 +204,194 @@ pub fn set_json(key: &str, value: serde_json::Value) -> Result<(), String> {
     let new: Settings = serde_json::from_value(v).map_err(|e| e.to_string())?;
     update(|s| *s = new);
     Ok(())
+}
+
+/// Five colours make a theme: window background, panels, text,
+/// and two accents.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ThemeColors {
+    pub bg: String,
+    pub panel: String,
+    pub text: String,
+    pub accent: String,
+    pub accent2: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Appearance {
+    // ----- colours -----
+    /// "preset" | "pywal" | "custom"
+    pub source: String,
+    pub preset: String,
+    pub custom: ThemeColors,
+    /// Optional accent overrides on top of any source.
+    pub accent: Option<String>,
+    pub accent2: Option<String>,
+    /// Pywal colour numbers used as accents (-1 = pick automatically).
+    pub wal_accent: i32,
+    pub wal_accent2: i32,
+
+    // ----- background & transparency -----
+    /// "solid" | "wallpaper" (blurred Pywal wallpaper inside the window) | "see-through" (desktop).
+    pub background: String,
+    /// See-through: how much of the theme background tints the desktop (0–1).
+    pub tint: f64,
+    /// Wallpaper: blur 0–100 and dim 0–1.
+    pub wall_blur: u8,
+    pub wall_dim: f64,
+    /// Opacity of the tab panel, the toolbar, and popups/palette over the background (0–1).
+    pub tabs_alpha: f64,
+    pub toolbar_alpha: f64,
+    pub popup_alpha: f64,
+    /// Kestrel's own pages (new tab, settings…): opacity of their cards (0–1).
+    pub page_alpha: f64,
+
+    // ----- tabs -----
+    /// "top" | "bottom" | "left" | "right"
+    pub tab_position: String,
+    /// "pill" | "underline" | "card" | "flat"
+    pub tab_style: String,
+    /// Where the selected tab's marker goes: "bottom" | "top" | "left" | "right" | "fill" | "none"
+    pub tab_indicator: String,
+    pub tab_indicator_width: u32,
+    /// "accent" | "accent2" | "gradient"
+    pub tab_indicator_color: String,
+    pub tab_min_width: u32,
+    pub tab_max_width: u32,
+    /// Vertical tab bar width (left/right).
+    pub tab_vertical_width: u32,
+    pub tab_height: u32,
+    pub tab_radius: u32,
+    pub tab_gap: u32,
+    /// "always" | "hover" | "selected" | "never"
+    pub tab_close: String,
+    pub tab_icons: bool,
+    /// Separator line between the tab panel and the page.
+    pub tab_border: bool,
+
+    // ----- address bar & toolbar -----
+    /// "top" | "bottom"
+    pub url_position: String,
+    /// "filled" | "outline" | "minimal"
+    pub url_style: String,
+    pub url_height: u32,
+    pub url_radius: u32,
+    /// 0 = fill the toolbar; otherwise the bar's max width in px (centred).
+    pub url_max_width: u32,
+    pub url_font_scale: f64,
+    pub show_back_forward: bool,
+    pub show_reload: bool,
+    pub show_shield: bool,
+    pub show_bookmark: bool,
+    pub show_downloads: bool,
+    /// Loading bar: "line" | "none"
+    pub progress: String,
+    /// Tabs and toolbar in one row (tabs to the right of the address bar), when tabs are on top.
+    pub single_row: bool,
+
+    // ----- general -----
+    pub radius: u32,
+    pub font_scale: f64,
+    pub newtab_wallpaper: bool,
+}
+
+pub fn presets() -> Vec<(&'static str, ThemeColors)> {
+    let t = |bg: &str, panel: &str, text: &str, accent: &str, accent2: &str| ThemeColors {
+        bg: bg.into(),
+        panel: panel.into(),
+        text: text.into(),
+        accent: accent.into(),
+        accent2: accent2.into(),
+    };
+    vec![
+        ("Midnight", t("#0a0b0f", "#14161d", "#e4e5ee", "#7c5cff", "#00d1b2")),
+        ("Cinema", t("#050506", "#101013", "#ebebee", "#f0a830", "#5fb3f0")),
+        ("Graphite", t("#0e0e0e", "#1a1a1a", "#ececec", "#ff7a45", "#4cc9f0")),
+        ("Nord", t("#242933", "#2e3440", "#eceff4", "#88c0d0", "#b48ead")),
+        ("Forest", t("#0b100e", "#141d18", "#e2ebe5", "#7bd389", "#f4a261")),
+        ("Rose", t("#120d10", "#1e161b", "#f1e6ec", "#ff5c8a", "#ffd166")),
+        ("Dusk", t("#13111c", "#1c1928", "#e7e3f4", "#f2a65a", "#9d7cd8")),
+        ("Ocean", t("#07131a", "#0e1f28", "#dcecf2", "#3fc1c9", "#fc5185")),
+        ("Ember", t("#140b08", "#21130e", "#f3e4dc", "#ff6b35", "#f7c548")),
+        ("Daylight", t("#dfe1e7", "#f7f7fa", "#1b1c22", "#5b4cff", "#e0457b")),
+        ("Paper", t("#efe9df", "#faf6ef", "#2b2620", "#c0562b", "#2b7a78")),
+    ]
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Appearance {
+            source: "preset".into(),
+            preset: "Midnight".into(),
+            custom: presets()[0].1.clone(),
+            accent: None,
+            accent2: None,
+            wal_accent: 4,
+            wal_accent2: -1,
+            background: "solid".into(),
+            tint: 0.55,
+            wall_blur: 60,
+            wall_dim: 0.45,
+            tabs_alpha: 0.72,
+            toolbar_alpha: 0.85,
+            popup_alpha: 0.94,
+            page_alpha: 0.7,
+            tab_position: "top".into(),
+            tab_style: "pill".into(),
+            tab_indicator: "bottom".into(),
+            tab_indicator_width: 2,
+            tab_indicator_color: "gradient".into(),
+            tab_min_width: 120,
+            tab_max_width: 220,
+            tab_vertical_width: 240,
+            tab_height: 30,
+            tab_radius: 9,
+            tab_gap: 2,
+            tab_close: "hover".into(),
+            tab_icons: true,
+            tab_border: false,
+            url_position: "top".into(),
+            url_style: "filled".into(),
+            url_height: 32,
+            url_radius: 10,
+            url_max_width: 0,
+            url_font_scale: 1.0,
+            show_back_forward: true,
+            show_reload: true,
+            show_shield: true,
+            show_bookmark: true,
+            show_downloads: true,
+            progress: "line".into(),
+            single_row: false,
+            radius: 12,
+            font_scale: 1.0,
+            newtab_wallpaper: true,
+        }
+    }
+}
+
+impl Appearance {
+    pub fn clamp(&mut self) {
+        let f = |v: f64| v.clamp(0.0, 1.0);
+        self.tint = f(self.tint);
+        self.wall_dim = f(self.wall_dim);
+        self.tabs_alpha = f(self.tabs_alpha);
+        self.toolbar_alpha = f(self.toolbar_alpha);
+        self.popup_alpha = self.popup_alpha.clamp(0.5, 1.0);
+        self.page_alpha = f(self.page_alpha);
+        self.wall_blur = self.wall_blur.min(100);
+        self.tab_min_width = self.tab_min_width.clamp(24, 600);
+        self.tab_max_width = self.tab_max_width.clamp(self.tab_min_width, 800);
+        self.tab_vertical_width = self.tab_vertical_width.clamp(48, 600);
+        self.tab_height = self.tab_height.clamp(18, 80);
+        self.tab_radius = self.tab_radius.min(40);
+        self.tab_gap = self.tab_gap.min(24);
+        self.tab_indicator_width = self.tab_indicator_width.clamp(1, 8);
+        self.url_height = self.url_height.clamp(20, 64);
+        self.url_radius = self.url_radius.min(32);
+        self.radius = self.radius.min(32);
+        self.font_scale = self.font_scale.clamp(0.7, 1.6);
+        self.url_font_scale = self.url_font_scale.clamp(0.7, 1.6);
+    }
 }

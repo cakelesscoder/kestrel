@@ -38,6 +38,7 @@ const LIST: &[Cmd] = &[
     Cmd { name: "downloads", title: "Downloads", keys: "Ctrl+J" },
     Cmd { name: "passwords", title: "Passwords", keys: "" },
     Cmd { name: "settings", title: "Settings", keys: "" },
+    Cmd { name: "appearance", title: "Appearance: themes, transparency, layout", keys: "" },
     Cmd { name: "help", title: "Keyboard shortcuts", keys: "?" },
     Cmd { name: "hints", title: "Follow link (hints)", keys: "f" },
     Cmd { name: "hints-tab", title: "Open link in new tab (hints)", keys: "F" },
@@ -157,9 +158,10 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
             }
         }
         "tabs-left" | "tabs-top" => {
-            settings::update(|s| s.tab_position = if name == "tabs-left" { "left".into() } else { "top".into() });
+            settings::update(|s| s.appearance.tab_position = if name == "tabs-left" { "left".into() } else { "top".into() });
+            crate::theme::apply();
             for w in crate::browser::windows() {
-                w.apply_tab_position();
+                w.apply_layout();
             }
         }
         "window-new" => {
@@ -188,7 +190,7 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
             }
         }
         "bookmark" => win.bookmark_popover(),
-        "history" | "bookmarks" | "downloads" | "passwords" | "settings" | "help" | "about" => {
+        "history" | "bookmarks" | "downloads" | "passwords" | "settings" | "appearance" | "help" | "about" => {
             win.open_in_new_tab(&format!("kestrel://{}", if name == "help" { "help" } else { name }), false, tab.as_ref())
         }
         "hints" => start_hints(win, "follow"),

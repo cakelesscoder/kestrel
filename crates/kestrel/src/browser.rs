@@ -66,6 +66,9 @@ pub struct BrowserWindow {
     pub notebook: gtk::Notebook,
     pub tabs: RefCell<Vec<Rc<Tab>>>,
     toolbar: gtk::Box,
+    outer: gtk::Box,
+    chrome: gtk::Box,
+    url_holder: gtk::Box,
     url: gtk::Entry,
     back: gtk::Button,
     fwd: gtk::Button,
@@ -140,7 +143,10 @@ impl BrowserWindow {
         toolbar.pack_start(&back, false, false, 0);
         toolbar.pack_start(&fwd, false, false, 0);
         toolbar.pack_start(&reload, false, false, 0);
-        toolbar.pack_start(&url, true, true, 6);
+        // The address bar sits in a holder so it can be centred with a max width.
+        let url_holder = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        url_holder.pack_start(&url, true, true, 0);
+        toolbar.pack_start(&url_holder, true, true, 6);
         toolbar.pack_start(&shield, false, false, 0);
         toolbar.pack_start(&star, false, false, 0);
         toolbar.pack_start(&downloads_btn, false, false, 0);
@@ -218,8 +224,12 @@ impl BrowserWindow {
         overlay.add_overlay(&toast_rev);
         overlay.set_overlay_pass_through(&toast_rev, true);
 
-        outer.pack_start(&toolbar, false, false, 0);
-        outer.pack_start(&progress, false, false, 0);
+        // Toolbar + loading line form the "chrome bar", placed above or below the page.
+        let chrome = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        chrome.style_context().add_class("chrome-bar");
+        chrome.pack_start(&toolbar, false, false, 0);
+        chrome.pack_start(&progress, false, false, 0);
+        outer.pack_start(&chrome, false, false, 0);
         outer.pack_start(&overlay, true, true, 0);
         win.add(&outer);
 
@@ -239,6 +249,9 @@ impl BrowserWindow {
             notebook,
             tabs: RefCell::new(Vec::new()),
             toolbar,
+            outer,
+            chrome,
+            url_holder,
             url,
             back,
             fwd,
@@ -266,7 +279,15 @@ impl BrowserWindow {
             fullscreen_page: Cell::new(false),
             count: RefCell::new(String::new()),
         });
-        bw.apply_tab_position();
+        bw.apply_layout();
+        if std::env::var_os("KESTREL_DEBUG_LAYOUT").is_some() {
+            let b2 = bw.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_secs(4), move || {
+                for (n, w) in [("chrome", b2.chrome.clone().upcast::<gtk::Widget>()), ("toolbar", b2.toolbar.clone().upcast()), ("holder", b2.url_holder.clone().upcast()), ("url", b2.url.clone().upcast())] {
+                    eprintln!("LAYOUT {n}: visible={} mapped={} alloc={:?} parent={:?}", w.is_visible(), w.is_mapped(), w.allocation(), w.parent().map(|p| p.type_().name()));
+                }
+            });
+        }
         bw.connect_signals(&fprev, &fnext, &fclose, &menu);
         bw.install_actions();
         WINDOWS.with(|w| w.borrow_mut().push(bw.clone()));
@@ -277,12 +298,70 @@ impl BrowserWindow {
         bw
     }
 
-    pub fn apply_tab_position(&self) {
-        let s = settings::get();
-        self.notebook.set_tab_pos(if s.tab_position == "left" { gtk::PositionType::Left } else { gtk::PositionType::Top });
+    /// Place and size everything from `Appearance` (called on start and on every change).
+    pub fn apply_layout(&self) {
+        let a = settings::get().appearance;
+        self.notebook.set_tab_pos(match a.tab_position.as_str() {
+            "left" => gtk::PositionType::Left,
+            "right" => gtk::PositionType::Right,
+            "bottom" => gtk::PositionType::Bottom,
+            _ => gtk::PositionType::Top,
+        });
         for t in self.tabs.borrow().iter() {
-            t.set_tab_layout(&s.tab_position);
+            t.apply_tab_layout(&a);
         }
+        // Address bar width: fill the toolbar, or a centred bar of at most `url_max_width`.
+        let centred = self.url_holder.center_widget().is_some();
+        if a.url_max_width > 0 {
+            if !centred {
+                self.url_holder.remove(&self.url);
+                self.url_holder.set_center_widget(Some(&self.url));
+            }
+            self.url.set_hexpand(false);
+            self.url.set_size_request(a.url_max_width as i32, -1);
+        } else {
+            if centred {
+                self.url_holder.set_center_widget(gtk::Widget::NONE);
+                self.url_holder.pack_start(&self.url, true, true, 0);
+            }
+            self.url.set_size_request(-1, -1);
+            self.url.set_hexpand(true);
+        }
+        self.url.show();
+        // In the tab row GTK only gives the toolbar its minimum size: make that the bar's width.
+        let single_row = a.single_row && a.tab_position == "top";
+        self.url.set_width_chars(if single_row { ((if a.url_max_width > 0 { a.url_max_width } else { 420 }) / 8) as i32 } else { -1 });
+        // One row: the toolbar becomes the notebook's start action widget (tabs to its right).
+        let single = a.single_row && a.tab_position == "top";
+        let in_notebook = self.chrome.parent().is_some_and(|p| p == *self.notebook.upcast_ref::<gtk::Widget>());
+        if single && !in_notebook {
+            self.outer.remove(&self.chrome);
+            self.notebook.set_action_widget(&self.chrome, gtk::PackType::Start);
+            // show_all() on the window doesn't reach the notebook's action area.
+            self.chrome.show_all();
+        } else if !single && in_notebook {
+            self.notebook.remove(&self.chrome);
+            self.chrome.set_size_request(-1, -1);
+            self.outer.pack_start(&self.chrome, false, false, 0);
+            self.chrome.show();
+        }
+        if !single {
+            // Above or below the page.
+            let pos = if a.url_position == "bottom" { 1 } else { 0 };
+            self.outer.reorder_child(&self.chrome, pos);
+            self.chrome.reorder_child(&self.progress, if a.url_position == "bottom" { 0 } else { 1 });
+        }
+        if a.progress == "none" {
+            self.progress.set_no_show_all(true);
+            self.progress.hide();
+        }
+        // Toolbar buttons
+        self.back.set_visible(a.show_back_forward);
+        self.fwd.set_visible(a.show_back_forward);
+        self.reload.set_visible(a.show_reload);
+        self.shield.set_visible(a.show_shield);
+        self.star.set_visible(a.show_bookmark);
+        self.downloads_btn.set_visible(a.show_downloads);
     }
 
     fn connect_signals(self: &Rc<Self>, fprev: &gtk::Button, fnext: &gtk::Button, fclose: &gtk::Button, menu: &gtk::MenuButton) {
@@ -750,7 +829,7 @@ impl BrowserWindow {
             return;
         };
         let p = v.estimated_load_progress();
-        if v.is_loading() && p < 1.0 {
+        if v.is_loading() && p < 1.0 && settings::get().appearance.progress != "none" {
             self.progress.set_fraction(p.max(0.08));
             self.progress.show();
         } else {
@@ -955,6 +1034,7 @@ impl BrowserWindow {
                 sub.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
                 col.pack_start(&sub, false, false, 0);
             }
+            kind.style_context().add_class(&format!("kind-{}", s.kind.to_lowercase()));
             row.pack_start(&kind, false, false, 0);
             row.pack_start(&col, true, true, 0);
             list.add(&row);
@@ -1412,6 +1492,7 @@ impl BrowserWindow {
         s4.append(Some("Developer tools\tF12"), Some("win.cmd::inspector"));
         menu.append_section(None, &s4);
         let s5 = gio::Menu::new();
+        s5.append(Some("Appearance"), Some("win.cmd::appearance"));
         s5.append(Some("Settings"), Some("win.cmd::settings"));
         s5.append(Some("Keyboard shortcuts"), Some("win.cmd::help"));
         s5.append(Some("Quit\tCtrl+Q"), Some("win.cmd::quit"));

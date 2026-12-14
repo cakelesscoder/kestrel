@@ -35,6 +35,7 @@ fn page(name: &str) -> Option<(&'static str, &'static str)> {
         "bookmarks" => ("Bookmarks", include_str!("pages/bookmarks.html")),
         "downloads" => ("Downloads", include_str!("pages/downloads.html")),
         "settings" => ("Settings", include_str!("pages/settings.html")),
+        "appearance" => ("Appearance", include_str!("pages/appearance.html")),
         "passwords" => ("Passwords", include_str!("pages/passwords.html")),
         "help" => ("Keyboard shortcuts", include_str!("pages/help.html")),
         "source" => ("Source", include_str!("pages/source.html")),
@@ -197,6 +198,7 @@ pub fn handle_message(tab: &Rc<Tab>, msg: &Value) {
     let s = |k: &str| p[k].as_str().unwrap_or("").to_string();
     let win = tab.window();
     let r: Result<Value, String> = match method {
+        "theme.info" => Ok(theme::info_json()),
         "theme" => Ok(json!({ "css": theme::page_css(), "wallpaper": theme::palette().wallpaper.is_some(), "dark": theme::palette().is_dark() })),
         "open" => {
             let url = s("url");
@@ -218,7 +220,7 @@ pub fn handle_message(tab: &Rc<Tab>, msg: &Value) {
         "newtab" => {
             let top: Vec<Value> = db::top_sites(12).into_iter().map(|e| json!({"url": e.url, "title": e.title})).collect();
             let st = settings::get();
-            Ok(json!({ "top": top, "engine": st.search_engines.get(&st.search_engine), "wallpaper": theme::palette().wallpaper.is_some() && st.opacity >= 100 && st.newtab_wallpaper, "private": tab.private }))
+            Ok(json!({ "top": top, "engine": st.search_engines.get(&st.search_engine), "wallpaper": theme::palette().wallpaper.is_some() && st.appearance.newtab_wallpaper && st.appearance.background == "solid", "private": tab.private }))
         }
         "history.list" => {
             let items = db::history(&s("q"), p["limit"].as_i64().unwrap_or(200), p["offset"].as_i64().unwrap_or(0));
@@ -323,13 +325,11 @@ pub fn handle_message(tab: &Rc<Tab>, msg: &Value) {
 /// Re-apply whatever a settings change affects.
 pub fn settings_changed(key: &str) {
     match key {
-        "use_pywal" | "accent" | "opacity" | "compact" | "prefer_dark_pages" | "newtab_wallpaper" => {
+        "appearance" | "prefer_dark_pages" => {
             theme::apply();
             refresh_internal_pages();
-        }
-        "tab_position" => {
             for w in browser::windows() {
-                w.apply_tab_position();
+                w.apply_layout();
             }
         }
         "itp" | "block_third_party_cookies" | "languages" | "spellcheck" => engine::apply_all_contexts(),

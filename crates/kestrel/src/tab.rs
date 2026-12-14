@@ -149,7 +149,7 @@ impl Tab {
             related: Cell::new(false),
             alt_pending: Cell::new(false),
         });
-        tab.set_tab_layout(&settings::get().tab_position);
+        tab.apply_tab_layout(&settings::get().appearance);
 
         let weak = Rc::downgrade(&tab);
         tab.close.connect_clicked(move |_| {
@@ -179,14 +179,24 @@ impl Tab {
         self.win.borrow().upgrade()
     }
 
-    pub fn set_tab_layout(&self, position: &str) {
-        if position == "left" {
-            self.title_label.set_width_chars(22);
-            self.title_label.set_max_width_chars(22);
+    /// Tab label sizing and parts from `Appearance`.
+    pub fn apply_tab_layout(&self, a: &crate::settings::Appearance) {
+        let vertical = matches!(a.tab_position.as_str(), "left" | "right");
+        // Roughly 7.5 px a character at the default size; icon, close and padding ≈ 64 px.
+        let px_to_chars = |px: u32| (((px as f64 - 64.0) / (7.5 * a.font_scale)).round() as i32).max(1);
+        if vertical {
+            let c = px_to_chars(a.tab_vertical_width);
+            self.title_label.set_width_chars(c);
+            self.title_label.set_max_width_chars(c);
         } else {
-            self.title_label.set_width_chars(16);
-            self.title_label.set_max_width_chars(16);
+            // GTK3's notebook gives tabs their minimum width and scrolls instead of shrinking,
+            // so tabs are as wide as the max; CSS keeps them at least `tab_min_width`.
+            let c = px_to_chars(a.tab_max_width);
+            self.title_label.set_width_chars(c);
+            self.title_label.set_max_width_chars(c);
         }
+        self.icon.set_visible(a.tab_icons || self.pinned.get());
+        self.close.set_visible(a.tab_close != "never" && !self.pinned.get());
     }
 
     pub fn view(&self) -> Option<WebView> {
@@ -703,12 +713,12 @@ impl Tab {
             }
             LoadEvent::Finished => {
                 let p = crate::theme::palette();
-                let hex = |c: (u8, u8, u8)| format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2);
+                let hex = crate::theme::css_rgb;
                 self.run(&format!(
                     "window.KestrelPage&&KestrelPage.setHintTheme({{bg:'{}',fg:'{}',match:'{}'}})",
                     hex(p.accent),
-                    if crate::theme::palette().is_dark() { hex(p.bg) } else { "#ffffff".into() },
-                    hex(p.fg)
+                    hex(crate::theme::mix(p.bg, (0, 0, 0), 0.3)),
+                    hex(p.accent2)
                 ));
             }
             _ => {}

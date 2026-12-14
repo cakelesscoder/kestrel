@@ -3,12 +3,13 @@ body.page-newtab{display:flex;flex-direction:column;align-items:center;overflow:
 #bg{position:fixed;inset:-40px;background-size:cover;background-position:center;filter:blur(18px) saturate(1.15) brightness(.7);opacity:0;transition:opacity .5s;z-index:-1}
 #bg.on{opacity:1}
 .hero{margin-top:17vh;text-align:center;width:min(640px,90vw)}
-.clock{font-size:78px;font-weight:250;letter-spacing:-.03em;line-height:1;text-shadow:0 2px 24px rgba(0,0,0,.25)}
+.clock{font-size:82px;font-weight:250;letter-spacing:-.03em;line-height:1.05;background:linear-gradient(100deg,var(--fg) 30%,var(--accent) 70%,var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
 .date{color:var(--muted);margin:10px 0 28px;font-size:15px}
+.search:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft),0 8px 30px rgba(0,0,0,.18)}
 .search{background:var(--surface);backdrop-filter:blur(18px);font-size:16px;padding:14px 20px;border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.18)}
 .tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-top:38px;width:min(760px,92vw)}
 .tile{min-width:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 6px;border-radius:14px;color:var(--fg);text-decoration:none!important;background:var(--surface);backdrop-filter:blur(18px);border:1px solid transparent;transition:transform .12s,border-color .12s}
-.tile:hover{border-color:var(--accent);transform:translateY(-2px)}
+.tile:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 8px 24px var(--accent2-soft)}
 .tile .ico{width:40px;height:40px;font-size:18px;border-radius:12px}
 .tile span{font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
 .private{margin-top:28px;max-width:560px;text-align:center;color:var(--muted);line-height:1.6}
