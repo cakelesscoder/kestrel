@@ -32,6 +32,15 @@ ready for daily use.
   is filled without a click (hidden-form protection). Strong password generator, CSV
   import/export (Firefox/Chromium/Bitwarden), "never for this site".
 
+- **Containers.** Container tabs (Personal, Work, Banking, Shopping, or your own) each keep their
+  own cookies and site data, so you can be signed in to a site twice and sites can't follow you
+  between them. Open one with Ctrl+., right-click on + or "Open link in container". A coloured
+  stripe and label show which container a tab is in. Manage them at `kestrel://containers`.
+- **Addresses & cards.** Checkout and address forms fill from your saved addresses and cards:
+  click into a field and pick one. After a form with new details is sent, Kestrel asks before
+  saving. Cards live in the system keyring; security codes are never saved. Manage at
+  `kestrel://autofill`; addresses import from Firefox.
+
 **Speed & memory**
 - Tabs unload after 30 idle minutes (configurable). Their web process ends and the memory is
   really returned. They keep their place and back/forward history, and reload when clicked.
@@ -45,8 +54,23 @@ ready for daily use.
   `H/L`, `J/K`, `yy/ym`, `p/P`, `gi`, `]]`/`[[`, `gu/gU`, passthrough mode (Ctrl+V).
 - Keyword searches (`w`, `g`, `gh`, `aw`, `aur`, `yt`, `rs`…) and bookmark keywords (with
   `%s` for search shortcuts).
-- Reader view (Mozilla Readability), forced dark mode per site, `:jseval`, view source,
-  save as MHTML, print, per-site zoom.
+- Reader view (Mozilla Readability), `:jseval`, view source, save as MHTML, print, per-site zoom.
+- **PDFs** open in a tab with Mozilla's PDF.js (v6.5.438, Apache-2.0), built in. The address
+  bar shows the PDF's real address; find, zoom, print and Save (to Downloads) work, and the
+  viewer follows your colours. Settings → General → Open PDFs in Kestrel to download instead.
+- **Screenshots:** Ctrl+Shift+S, visible area or whole page; saved to `~/Pictures/Screenshots`
+  and copied to the clipboard.
+- **Dark mode for every site** (Settings → Appearance, or per site from the shield menu /
+  `dark`). Sites with their own dark style use it; others go through WebKit's colour filter,
+  which leaves photos and video alone. Already-dark pages are left as they are; no white flash.
+- **Picture-in-picture:** Ctrl+Alt+P or right-click a video. The video pops into a small
+  window that stays while you switch tabs; closing it hands the time back to the tab. Videos
+  that only play inside their page float in a corner of the tab instead. To float it on niri:
+  `window-rule { match app-id="^kestrel$" title="^Kestrel — Picture-in-picture$"; open-floating true; }`.
+- **Web apps:** menu → Install as app… takes the site's name and icon and adds a launcher. The
+  app opens in its own window without tabs or address bar, as its own process with its own
+  sign-ins (your cookies for the site are copied at install); links to other sites open in
+  Kestrel. Manage them at `kestrel://apps`.
 - On-device translation: Firefox's Bergamot models in pure Rust (fxtranslate). Pages are
   never sent anywhere. ~40 MB model per language pair, downloaded once; new content on
   translated pages is translated as it appears. Optional LibreTranslate server for pairs
@@ -82,6 +106,10 @@ ready for daily use.
 - **DRM video** (Netflix, Spotify web, Disney+): no Widevine. Same hand-off.
 - **SharedArrayBuffer:** JavaScriptCore only has a process-wide switch. It's an opt-in
   setting; when on, pages that aren't cross-origin isolated have it removed again (Spectre).
+- **claude.ai artifacts** run in a frame that needs third-party cookies and storage, which
+  Kestrel blocks; the page says "browser isn't supported". Kestrel offers to open it in Chrome
+  (turning off third-party cookie blocking and tracking prevention also makes it work, for
+  every site).
 - **WebRTC calls:** WebKitGTK 2.54 has WebRTC disabled while its new backend lands.
 
 ## Compared with Firefox 161
