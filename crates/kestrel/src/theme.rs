@@ -512,6 +512,8 @@ window.kestrel decoration {{ box-shadow: none; }}
 .kestrel notebook > stack {{ background: transparent; }}
 .kestrel notebook > header > tabs > tab button {{ min-height: 16px; min-width: 16px; padding: 0; margin: 0 0 0 4px; border: none; background: transparent; box-shadow: none; color: {muted}; border-radius: 6px; }}
 .kestrel notebook > header > tabs > tab button:hover {{ background: {hover}; color: {fg}; }}
+.kestrel notebook > header button.new-tab-btn {{ min-height: 22px; min-width: 22px; padding: 2px; margin: 2px 6px; border: none; background: transparent; box-shadow: none; color: {muted}; border-radius: 8px; }}
+.kestrel notebook > header button.new-tab-btn:hover {{ background: {hover}; color: {fg}; }}
 {close_css}
 .kestrel .tab-title {{ font-size: 0.93em; }}
 .kestrel .tab-pinned .tab-title {{ font-size: 0; }}

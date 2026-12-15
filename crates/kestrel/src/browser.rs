@@ -238,6 +238,15 @@ impl BrowserWindow {
         let tab_start = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         tab_start.set_no_show_all(true);
         notebook.set_action_widget(&tab_start, gtk::PackType::Start);
+        // "+" at the end of the tab strip (Ctrl+T does the same).
+        let new_tab_btn = gtk::Button::from_icon_name(Some("list-add-symbolic"), gtk::IconSize::Menu);
+        new_tab_btn.set_relief(gtk::ReliefStyle::None);
+        new_tab_btn.set_tooltip_text(Some("New tab (Ctrl+T)"));
+        new_tab_btn.set_valign(gtk::Align::Center);
+        new_tab_btn.set_halign(gtk::Align::Center);
+        new_tab_btn.style_context().add_class("new-tab-btn");
+        new_tab_btn.show();
+        notebook.set_action_widget(&new_tab_btn, gtk::PackType::End);
         win.add(&outer);
 
         // Suggestions popover under the address bar
@@ -288,6 +297,14 @@ impl BrowserWindow {
             fullscreen_page: Cell::new(false),
             count: RefCell::new(String::new()),
         });
+        {
+            let w = Rc::downgrade(&bw);
+            new_tab_btn.connect_clicked(move |_| {
+                if let Some(b) = w.upgrade() {
+                    b.new_tab("kestrel://newtab", true);
+                }
+            });
+        }
         bw.apply_layout();
         if std::env::var_os("KESTREL_DEBUG_LAYOUT").is_some() {
             let b2 = bw.clone();
