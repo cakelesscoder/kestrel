@@ -1,0 +1,123 @@
+<style>
+.tabs{display:flex;gap:6px;margin:16px 0 4px}
+.tabs a{padding:7px 14px;border-radius:10px;color:var(--muted);border:1px solid transparent}
+.tabs a.on{background:var(--accent-soft);color:var(--fg);border-color:var(--border)}
+.tabs a:hover{text-decoration:none;color:var(--fg)}
+.form{display:none;padding:16px;margin-bottom:14px;grid-template-columns:1fr 1fr;gap:10px}
+.form.show{display:grid}
+.form label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted)}
+.form label.wide{grid-column:1/-1}
+.form .acts{grid-column:1/-1;display:flex;gap:8px;justify-content:flex-end}
+.form textarea{min-height:58px;resize:vertical}
+.cc{font-family:ui-monospace,monospace;letter-spacing:.04em}
+.brand{width:40px;height:28px;border-radius:6px;background:var(--grad,var(--accent));color:var(--on-accent);font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none;text-transform:uppercase}
+.pin{width:28px;height:28px;border-radius:8px;background:var(--accent2-soft);color:var(--accent2);display:flex;align-items:center;justify-content:center;flex:none;font-size:15px}
+.off-note{display:none;margin:10px 0;padding:10px 14px}
+.off-note.show{display:block}
+</style>
+<div class=wrap>
+  <h1>Passwords &amp; autofill</h1>
+  <div class=tabs><a href="#" data-url="kestrel://passwords">Passwords</a><a href="#" class=on>Addresses &amp; cards</a></div>
+  <div class=sub>Kestrel offers these when you click into an address or payment form, and asks before saving new ones. Cards are kept in your system keyring; security codes are never saved.</div>
+  <div class="card off-note" id=offnote>Address and card autofill is turned off. <a href="#" id=turnon>Turn it on</a></div>
+
+  <h2>Addresses</h2>
+  <div class=toolbar><button id=addA>Add address</button><button id=fx>From Firefox…</button></div>
+  <div class="card form" id=formA>
+    <label class=wide>Full name<input id=a-name autocomplete=off></label>
+    <label class=wide>Organisation<input id=a-organisation autocomplete=off></label>
+    <label class=wide>Street address<textarea id=a-street autocomplete=off></textarea></label>
+    <label>Suburb / city<input id=a-city autocomplete=off></label>
+    <label>State / region<input id=a-region autocomplete=off></label>
+    <label>Postcode<input id=a-postcode autocomplete=off></label>
+    <label>Country<input id=a-country autocomplete=off></label>
+    <label>Email<input id=a-email type=email autocomplete=off></label>
+    <label>Phone<input id=a-phone type=tel autocomplete=off></label>
+    <div class=acts><button id=a-cancel>Cancel</button><button class=primary id=a-save>Save</button></div>
+  </div>
+  <div id=addresses><div class=empty>Loading…</div></div>
+
+  <h2>Payment cards</h2>
+  <div class=toolbar><button id=addC>Add card</button></div>
+  <div class="card form" id=formC>
+    <label class=wide>Card number<input id=c-number class=cc inputmode=numeric autocomplete=off placeholder="1234 5678 9012 3456"></label>
+    <label class=wide>Name on card<input id=c-name autocomplete=off></label>
+    <label>Expiry month<select id=c-month><option value=0>—</option></select></label>
+    <label>Expiry year<select id=c-year><option value=0>—</option></select></label>
+    <label class=wide>Nickname (optional)<input id=c-nickname autocomplete=off placeholder="e.g. Everyday card"></label>
+    <div class=acts><button id=c-cancel>Cancel</button><button class=primary id=c-save>Save</button></div>
+  </div>
+  <div id=cards><div class=empty>Opening the keyring…</div></div>
+</div>
+<script>
+const AF = ['name', 'organisation', 'street', 'city', 'region', 'postcode', 'country', 'email', 'phone'];
+let addrs = [], cards = [], editA = 0, editC = '';
+for (let m = 1; m <= 12; m++) K.$('#c-month').insertAdjacentHTML('beforeend', `<option value=${m}>${String(m).padStart(2, '0')}</option>`);
+const y0 = new Date().getFullYear();
+for (let y = y0 - 1; y <= y0 + 15; y++) K.$('#c-year').insertAdjacentHTML('beforeend', `<option value=${y}>${y}</option>`);
+
+const showForm = (id, on) => K.$(id).classList.toggle('show', on);
+const fmtCard = (n) => String(n || '').replace(/\D/g, '').replace(/(.{4})/g, '$1 ').trim();
+
+function renderA() {
+  K.$('#addresses').innerHTML = addrs.length ? `<div class=card>${addrs.map((a, i) => `<div class=row data-i=${i}><div class=pin>⌂</div><div class=grow>
+    <div class=t>${K.esc(a.name || a.street.split('\n')[0] || a.email)}</div>
+    <div class=u>${K.esc([a.street.replace(/\n/g, ', '), a.city, a.region, a.postcode, a.country].filter(Boolean).join(', '))}${a.email || a.phone ? ' · ' + K.esc([a.email, a.phone].filter(Boolean).join(' · ')) : ''}</div></div>
+    <button class=ghost data-edit>Edit</button><button class="ghost danger" data-del title="Delete">✕</button></div>`).join('')}</div>`
+    : `<div class=empty>No saved addresses. Kestrel offers to save one when you fill in an address form.</div>`;
+}
+function renderC() {
+  K.$('#cards').innerHTML = cards.length ? `<div class=card>${cards.map((c, i) => `<div class=row data-i=${i}><div class=brand>${K.esc(c.brand || 'card')}</div><div class=grow>
+    <div class="t cc">${K.esc(c.nickname ? c.nickname + '  ' : '')}•••• ${K.esc(c.last4)}</div>
+    <div class=u>${K.esc([c.name, c.exp_month && c.exp_year ? `expires ${String(c.exp_month).padStart(2, '0')}/${c.exp_year}` : ''].filter(Boolean).join(' · '))}</div></div>
+    <button class=ghost data-edit>Edit</button><button class="ghost danger" data-del title="Delete">✕</button></div>`).join('')}</div>`
+    : `<div class=empty>No saved cards. Kestrel offers to save one (in your keyring) when you pay on a secure site.</div>`;
+}
+async function loadA() { addrs = await K.call('autofill.addresses'); renderA(); }
+async function loadC() {
+  try { cards = await K.call('autofill.cards'); renderC(); } catch (e) { K.$('#cards').innerHTML = `<div class=empty>${K.esc(e.message)}</div>`; }
+}
+
+K.$('#addA').onclick = () => { editA = 0; AF.forEach((k) => (K.$('#a-' + k).value = '')); showForm('#formA', true); K.$('#a-name').focus(); };
+K.$('#a-cancel').onclick = () => showForm('#formA', false);
+K.$('#a-save').onclick = async () => {
+  const a = { id: editA };
+  AF.forEach((k) => (a[k] = K.$('#a-' + k).value));
+  try { await K.call('autofill.saveAddress', a); showForm('#formA', false); K.toast('Address saved'); loadA(); } catch (e) { K.toast(e.message); }
+};
+K.$('#addresses').addEventListener('click', async (e) => {
+  const row = e.target.closest('[data-i]'); if (!row) return;
+  const a = addrs[+row.dataset.i];
+  if (e.target.closest('[data-edit]')) { editA = a.id; AF.forEach((k) => (K.$('#a-' + k).value = a[k] || '')); showForm('#formA', true); K.$('#formA').scrollIntoView({ block: 'nearest' }); }
+  if (e.target.closest('[data-del]')) { if (!confirm('Delete this address?')) return; await K.call('autofill.deleteAddress', { id: a.id }); loadA(); }
+});
+
+K.$('#addC').onclick = () => { editC = ''; ['number', 'name', 'nickname'].forEach((k) => (K.$('#c-' + k).value = '')); K.$('#c-month').value = 0; K.$('#c-year').value = 0; showForm('#formC', true); K.$('#c-number').focus(); };
+K.$('#c-cancel').onclick = () => { showForm('#formC', false); K.$('#c-number').value = ''; };
+K.$('#c-number').addEventListener('input', (e) => { const p = e.target.selectionStart, before = e.target.value.length; e.target.value = fmtCard(e.target.value); e.target.selectionEnd = p + e.target.value.length - before; });
+K.$('#c-save').onclick = async () => {
+  const c = { id: editC, number: K.$('#c-number').value.replace(/\D/g, ''), name: K.$('#c-name').value, nickname: K.$('#c-nickname').value, exp_month: +K.$('#c-month').value, exp_year: +K.$('#c-year').value };
+  try { await K.call('autofill.saveCard', c); showForm('#formC', false); K.$('#c-number').value = ''; K.toast('Card saved in your keyring'); loadC(); } catch (e) { K.toast(e.message); }
+};
+K.$('#cards').addEventListener('click', async (e) => {
+  const row = e.target.closest('[data-i]'); if (!row) return;
+  const c = cards[+row.dataset.i];
+  if (e.target.closest('[data-edit]')) {
+    try {
+      const full = await K.call('autofill.card', { id: c.id });
+      if (!full) return;
+      editC = c.id;
+      K.$('#c-number').value = fmtCard(full.number); K.$('#c-name').value = full.name; K.$('#c-nickname').value = full.nickname;
+      if (full.exp_year && !K.$(`#c-year option[value="${full.exp_year}"]`)) K.$('#c-year').insertAdjacentHTML('beforeend', `<option value=${full.exp_year}>${full.exp_year}</option>`);
+      K.$('#c-month').value = full.exp_month || 0; K.$('#c-year').value = full.exp_year || 0;
+      showForm('#formC', true); K.$('#formC').scrollIntoView({ block: 'nearest' });
+    } catch (err) { K.toast(err.message); }
+  }
+  if (e.target.closest('[data-del]')) { if (!confirm(`Delete the card ending ${c.last4}?`)) return; try { await K.call('autofill.deleteCard', { id: c.id }); loadC(); } catch (err) { K.toast(err.message); } }
+});
+K.$('#fx').onclick = () => K.call('open', { url: 'kestrel://import' });
+K.call('settings.get').then((r) => K.$('#offnote').classList.toggle('show', !r.settings.autofill));
+K.$('#turnon').onclick = async (e) => { e.preventDefault(); await K.call('settings.set', { key: 'autofill', value: true }); K.$('#offnote').classList.remove('show'); K.toast('Autofill on (for pages opened from now)'); };
+loadA();
+loadC();
+</script>

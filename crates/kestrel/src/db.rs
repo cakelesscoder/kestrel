@@ -37,7 +37,7 @@ pub fn open() {
     DB.with(|d| *d.borrow_mut() = Some(conn));
 }
 
-fn with<T>(f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Option<T> {
+pub(crate) fn with<T>(f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Option<T> {
     DB.with(|d| d.borrow().as_ref().and_then(|c| f(c).map_err(|e| eprintln!("kestrel db: {e}")).ok()))
 }
 

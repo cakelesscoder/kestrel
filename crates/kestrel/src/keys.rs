@@ -36,6 +36,7 @@ pub fn handle(win: &Rc<BrowserWindow>, ev: &gdk::EventKey) -> bool {
             (k::p, true) => Some("private"),
             (k::n, true) => Some("private"),
             (k::k, _) => Some("palette"),
+            (k::period, false) => Some("container"),
             (k::f, false) => Some("find"),
             (k::g, false) => {
                 win.find_next(true);

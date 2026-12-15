@@ -85,6 +85,7 @@ pub fn attach(tab: &Rc<Tab>, _view: &WebView, ucm: &UserContentManager) {
             password_message(&t, &msg);
         });
     }
+    crate::autofill::attach(tab, ucm);
 }
 
 pub fn page_message(tab: &Rc<Tab>, msg: &Value) {

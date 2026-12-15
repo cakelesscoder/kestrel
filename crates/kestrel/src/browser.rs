@@ -309,6 +309,17 @@ impl BrowserWindow {
                     b.new_tab("kestrel://newtab", true);
                 }
             });
+            // Right-click: new tab in a container.
+            let w = Rc::downgrade(&bw);
+            new_tab_btn.connect_button_press_event(move |_, ev| {
+                if ev.button() == 3 {
+                    if let Some(b) = w.upgrade() {
+                        crate::containers::picker(&b);
+                    }
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
         }
         bw.apply_layout();
         if std::env::var_os("KESTREL_DEBUG_LAYOUT").is_some() {
@@ -332,6 +343,12 @@ impl BrowserWindow {
                         eprintln!("DEBUG CMD {cmd}");
                         match cmd.as_str() {
                             "@shield" => b.shield.set_active(true),
+                            "@picker" => crate::containers::picker(&b),
+                            "@tabmenu" => {
+                                if let Some(t) = b.current() {
+                                    crate::containers::tab_menu(&t);
+                                }
+                            }
                             "@menu" => {
                                 if let Some(m) = b.menu_btn.borrow().as_ref() {
                                     m.set_active(true)
@@ -766,6 +783,7 @@ impl BrowserWindow {
             w.new_tab(&u.unwrap_or_else(|| "kestrel://newtab".into()), true);
         }));
         add("cmd", Box::new(|me, c| commands::run(me, &c.unwrap_or_default())));
+        crate::containers::install_actions(self);
     }
 
     // ---------- tabs ----------
@@ -837,6 +855,7 @@ impl BrowserWindow {
             return;
         }
         let tab = Tab::new(self, self.private);
+        crate::containers::inherit(&tab, opener, uri);
         self.attach_tab(&tab, self.insert_position(opener), !background);
         if background {
             tab.set_lazy(uri, &display_uri(uri), None);
@@ -850,6 +869,7 @@ impl BrowserWindow {
     /// A tab created by the page (window.open / target=_blank) sharing the opener's process.
     pub fn new_tab_related(self: &Rc<Self>, opener: &Rc<Tab>, _uri: &str) -> Rc<Tab> {
         let tab = Tab::new(self, self.private);
+        tab.set_container(opener.container.borrow().clone());
         let related = opener.view();
         tab.related.set(true);
         opener.related.set(true);
@@ -999,6 +1019,7 @@ impl BrowserWindow {
         self.url.set_icon_from_icon_name(gtk::EntryIconPosition::Primary, if uri.is_empty() || uri.starts_with("kestrel:") { Some("system-search-symbolic") } else { Some(icon) });
         self.sync_progress(&tab);
         tab.show_badge();
+        crate::containers::sync_pill(&self.url_holder, &tab);
     }
 
     pub fn focus_url(&self) {
@@ -1297,6 +1318,9 @@ impl BrowserWindow {
                     out.push(Suggestion { kind: "History", title: if h.title.is_empty() { display_uri(&h.url) } else { h.title }, sub: h.url.clone(), action: Act::Open(h.url) });
                 }
             }
+        }
+        if !self.private {
+            out.splice(0..0, crate::containers::palette_items(&ql));
         }
         out.truncate(40);
         Self::fill_list(&self.palette_list, &out);
@@ -1879,6 +1903,10 @@ pub fn context_menu(tab: &Rc<Tab>, menu: &ContextMenu, hit: &HitTestResult) {
                 menu.insert(&i, pos);
                 pos += 1;
             }
+        }
+        if let Some(i) = crate::containers::link_submenu(&win, &link) {
+            menu.insert(&i, pos);
+            pos += 1;
         }
         menu.insert(&ContextMenuItem::new_separator(), pos);
     }

@@ -1,9 +1,11 @@
 //! Kestrel: a light, private, keyboard-friendly browser on WebKitGTK.
 
 mod apps;
+mod autofill;
 mod blocker;
 mod browser;
 mod commands;
+mod containers;
 mod dark;
 mod db;
 mod downloads;

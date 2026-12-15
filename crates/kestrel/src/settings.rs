@@ -103,6 +103,8 @@ pub struct Settings {
     pub autoplay: String,
     pub javascript: bool,
     pub password_manager: bool,
+    /// Offer saved addresses and cards in forms, and offer to save new ones.
+    pub autofill: bool,
     /// "" = WebKit default; otherwise a full user agent string.
     pub user_agent: String,
 
@@ -175,6 +177,7 @@ impl Default for Settings {
             autoplay: "block-audible".into(),
             javascript: true,
             password_manager: true,
+            autofill: true,
             user_agent: String::new(),
             languages: vec!["en-AU".into(), "en".into()],
             spellcheck: true,

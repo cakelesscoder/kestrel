@@ -37,6 +37,8 @@ fn page(name: &str) -> Option<(&'static str, &'static str)> {
         "settings" => ("Settings", include_str!("pages/settings.html")),
         "appearance" => ("Appearance", include_str!("pages/appearance.html")),
         "passwords" => ("Passwords", include_str!("pages/passwords.html")),
+        "autofill" => ("Addresses and cards", include_str!("pages/autofill.html")),
+        "containers" => ("Containers", include_str!("pages/containers.html")),
         "import" => ("Import", include_str!("pages/import.html")),
         "apps" => ("Web apps", include_str!("pages/apps.html")),
         "help" => ("Keyboard shortcuts", include_str!("pages/help.html")),
@@ -321,6 +323,11 @@ pub fn handle_message(tab: &Rc<Tab>, msg: &Value) {
             crate::features::passwords_api(&m["passwords.".len()..], p, reply.clone());
             return;
         }
+        m if m.starts_with("autofill.") => {
+            crate::autofill::api(&m["autofill.".len()..], p, reply.clone());
+            return;
+        }
+        m if m.starts_with("containers.") => crate::containers::api(&m["containers.".len()..], p),
         m if m.starts_with("translate.") => {
             crate::features::translate_api(&m["translate.".len()..], p, reply.clone());
             return;
@@ -340,6 +347,7 @@ fn run_import(p: Value, reply: Reply) {
     };
     let want = |k: &str| p[k].as_bool().unwrap_or(false);
     let (bm, hist, pw, ck) = (want("bookmarks"), want("history"), want("passwords"), want("cookies"));
+    let addr = want("addresses");
     let primary = p["primaryPassword"].as_str().unwrap_or("").to_string();
     let prof2 = profile.clone();
     crate::features::background(
@@ -366,6 +374,7 @@ fn run_import(p: Value, reply: Reply) {
             put("history", hist.then(|| crate::import::history(&profile)));
             put("passwords", passwords);
             put("cookies", cookies.map(|r| r.map(crate::import::add_cookies)));
+            put("addresses", addr.then(|| crate::autofill::import_firefox(&profile.path)));
             out.insert("errors".into(), json!(errors));
             reply.ok(Value::Object(out));
         },

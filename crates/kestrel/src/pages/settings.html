@@ -52,6 +52,8 @@ const sections = [
     ['autoplay', 'select', 'Autoplay', '', [['allow', 'Allow'], ['block-audible', 'Block audible'], ['block', 'Block all']]],
     ['javascript', 'bool', 'JavaScript'],
     ['password_manager', 'bool', 'Offer to save passwords', 'Stored in your system keyring (KWallet / GNOME Keyring), never in a Kestrel file. <a href="#" data-url="kestrel://passwords">Manage passwords</a>'],
+    ['autofill', 'bool', 'Fill in addresses and payment cards', 'Offers saved addresses and cards in forms, and asks before saving new ones. Cards go in your system keyring; security codes are never saved. <a href="#" data-url="kestrel://autofill">Manage addresses and cards</a>'],
+    ['__containers', 'link', 'Containers', 'Tabs with their own cookies and site data (Personal, Work, Banking, Shopping…), so sites can\'t follow you between them. Right-click the + button or press Ctrl+. to open one. <a href="#" data-url="kestrel://containers">Manage containers</a>'],
     ['user_agent', 'text', 'User agent (blank = default)'],
     ['__clear', 'clear', 'Clear browsing data'],
   ]],

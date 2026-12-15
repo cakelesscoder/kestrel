@@ -43,6 +43,7 @@ const OPTS = [
   ['history', 'History', 'For address-bar suggestions and top sites.'],
   ['passwords', 'Passwords', 'Decrypted here, stored in the system keyring.'],
   ['cookies', 'Signed-in sites', 'Cookies, so you stay logged in.'],
+  ['addresses', 'Addresses', 'For filling in forms. (Saved cards stay in Firefox: their numbers are locked to it.)'],
 ];
 const fmt = (n) => Number(n || 0).toLocaleString();
 function render() {
@@ -76,7 +77,7 @@ K.$('#go').onclick = async () => {
     const r = await K.call('import.run', params);
     const line = (k, t, href) => (r[k] != null ? `<div class=row><span class=grow>${t}</span><b>${fmt(r[k])}</b>${href ? `<a href="${href}" style="margin-left:14px">Open</a>` : ''}</div>` : '');
     K.$('#result').innerHTML = `<div class="card result"><b style="font-size:16px">${r.errors.length ? 'Imported, with problems' : 'Done'}</b>
-      ${line('bookmarks', 'New bookmarks', 'kestrel://bookmarks')}${line('history', 'History entries merged', 'kestrel://history')}${line('passwords', 'Passwords saved to the keyring', 'kestrel://passwords')}${line('cookies', 'Cookies (signed-in sites)')}
+      ${line('bookmarks', 'New bookmarks', 'kestrel://bookmarks')}${line('history', 'History entries merged', 'kestrel://history')}${line('passwords', 'Passwords saved to the keyring', 'kestrel://passwords')}${line('cookies', 'Cookies (signed-in sites)')}${line('addresses', 'New addresses', 'kestrel://autofill')}
       ${r.errors.map((e) => `<div class=note style="color:#e06c75;margin-top:8px">${K.esc(e)}</div>`).join('')}</div>`;
   } catch (err) {
     K.$('#result').innerHTML = `<div class="card result" style="color:#e06c75">${K.esc(err.message || err)}</div>`;

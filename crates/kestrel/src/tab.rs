@@ -60,6 +60,8 @@ pub struct Tab {
     pub related: Cell<bool>,
     /// The next commit is Kestrel's own content (error page, reader view): not history.
     pub alt_pending: Cell<bool>,
+    /// Container id (own cookies and storage); None = normal browsing.
+    pub container: RefCell<Option<String>>,
 }
 
 pub type Action = (String, bool, Box<dyn Fn()>);
@@ -151,6 +153,7 @@ impl Tab {
             gpu_offered: Cell::new(false),
             related: Cell::new(false),
             alt_pending: Cell::new(false),
+            container: RefCell::new(None),
         });
         tab.apply_tab_layout(&settings::get().appearance);
 
@@ -164,6 +167,12 @@ impl Tab {
         });
         let weak = Rc::downgrade(&tab);
         tab.label.connect_button_press_event(move |_, ev| {
+            if ev.button() == 3 {
+                if let Some(t) = weak.upgrade() {
+                    crate::containers::tab_menu(&t);
+                }
+                return glib::Propagation::Stop;
+            }
             if ev.button() == 2 {
                 if let Some(t) = weak.upgrade() {
                     if let Some(w) = t.window() {
@@ -241,7 +250,10 @@ impl Tab {
         let ucm = engine::content_manager();
         crate::dark::attach(&ucm, self.private);
         let host = String::new();
-        let ctx = engine::context(self.private);
+        let ctx = match self.container.borrow().as_deref() {
+            Some(id) if !self.private => engine::container_context(id),
+            _ => engine::context(self.private),
+        };
         let mut b = WebView::builder().user_content_manager(&ucm).settings(&engine::view_settings(&host)).website_policies(&engine::website_policies(&host));
         b = match related {
             Some(r) => b.related_view(r),
@@ -347,6 +359,22 @@ impl Tab {
             self.close.show();
             self.title_label.show();
         }
+    }
+
+    /// Put the tab in a container (before its page loads) and colour its label.
+    pub fn set_container(&self, id: Option<String>) {
+        let c = id.as_deref().and_then(crate::containers::get);
+        let sc = self.label_box.style_context();
+        for class in sc.list_classes() {
+            if class.starts_with("ctr-") {
+                sc.remove_class(&class);
+            }
+        }
+        if let Some(c) = &c {
+            sc.add_class("ctr-tab");
+            sc.add_class(&format!("ctr-{}", c.color));
+        }
+        *self.container.borrow_mut() = c.map(|c| c.id);
     }
 
     pub fn set_title_text(&self, title: &str) {

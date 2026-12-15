@@ -1,6 +1,7 @@
 //! Import from Firefox-family browsers (Firefox, LibreWolf, Zen, Floorp, Waterfox): bookmarks
 //! (folders and keywords), history, saved passwords (decrypted locally from key4.db +
-//! logins.json, then stored in the system keyring) and cookies (so sites stay signed in).
+//! logins.json, then stored in the system keyring), cookies (so sites stay signed in) and
+//! form-fill addresses (autofill-profiles.json; see autofill.rs).
 //!
 //! Profile files are copied with their -wal journals before reading: the browser may be
 //! running and holding them open, and the newest data lives in the journal.
@@ -135,6 +136,7 @@ pub fn summary(p: &Profile) -> Value {
         "browser": p.browser, "name": p.name, "path": p.path, "default": p.default,
         "bookmarks": places[0], "history": places[1], "passwords": logins,
         "primaryPassword": primary, "cookies": cookies[0],
+        "addresses": crate::autofill::read_firefox_addresses(&p.path).len(),
     })
 }
 
