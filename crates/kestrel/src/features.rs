@@ -21,7 +21,7 @@ thread_local! {
     static TRANSLATOR: RefCell<Option<kestrel_translate::Engine>> = const { RefCell::new(None) };
 }
 
-fn vault() -> Result<kestrel_vault::Vault, String> {
+pub fn vault() -> Result<kestrel_vault::Vault, String> {
     VAULT.with(|v| v.borrow_mut().get_or_insert_with(|| kestrel_vault::Vault::open_with(&settings::data_dir())).clone())
 }
 

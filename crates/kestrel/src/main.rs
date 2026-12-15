@@ -7,6 +7,7 @@ mod db;
 mod downloads;
 mod engine;
 mod features;
+mod import;
 mod internal;
 mod keys;
 mod session;
@@ -86,6 +87,19 @@ fn a11y_bus_reachable() -> bool {
 fn main() -> glib::ExitCode {
     // `kestrel --features` lists WebKit's feature flags (WebGPU etc.) and exits.
     let args: Vec<String> = std::env::args().collect();
+    // `kestrel --import-check` lists importable profiles and test-decrypts their saved
+    // passwords, printing counts only (never a username or password).
+    if args.iter().any(|a| a == "--import-check") {
+        for p in import::profiles() {
+            let s = import::summary(&p);
+            let dec = match import::read_logins(&p.path, "") {
+                Ok(l) => format!("{} decrypted", l.len()),
+                Err(e) => format!("not decrypted: {e}"),
+            };
+            println!("{} {} [{}] default={} bookmarks={} history={} cookies={} passwords={} ({dec})", p.browser, p.name, p.path.display(), p.default, s["bookmarks"], s["history"], s["cookies"], s["passwords"]);
+        }
+        return glib::ExitCode::SUCCESS;
+    }
     if args.iter().any(|a| a == "--features") {
         gtk::init().expect("gtk");
         let v = engine::features_json();

@@ -200,6 +200,23 @@ impl Vault {
         }
     }
 
+    /// Save many `(origin, username, password)` logins in one keyring session (browser
+    /// import). Entries with an empty password or an unusable origin are skipped.
+    pub fn save_many(&self, logins: Vec<(String, String, String)>) -> Result<usize, String> {
+        let v: Vec<csv::CsvLogin> = logins
+            .into_iter()
+            .filter(|(_, _, p)| !p.is_empty())
+            .filter_map(|(o, u, p)| Some(csv::CsvLogin { origin: normalize_origin(&o).ok()?, username: u, password: p }))
+            .collect();
+        if v.is_empty() {
+            return Ok(0);
+        }
+        match self.call(Req::Save(v))? {
+            Resp::Count(n) => Ok(n),
+            _ => unreachable!(),
+        }
+    }
+
     /// Export every Kestrel login as `url,username,password` CSV
     /// (contains plaintext passwords: the caller must handle it carefully).
     pub fn export_csv(&self) -> Result<String, String> {

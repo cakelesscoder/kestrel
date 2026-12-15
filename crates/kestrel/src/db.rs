@@ -365,3 +365,43 @@ pub fn downloads(limit: i64) -> Vec<Download> {
 pub fn clear_downloads() {
     with(|c| c.execute("DELETE FROM downloads WHERE state != 'running'", []));
 }
+
+// ---------- Import ----------
+
+/// Merge history from another browser: keeps the higher visit count and the later visit.
+/// Rows are (url, title, visits, typed, last visit in unix seconds). Returns rows written.
+pub fn import_history(rows: &[(String, String, i64, i64, i64)]) -> usize {
+    with(|c| {
+        let tx = c.unchecked_transaction()?;
+        let mut n = 0;
+        {
+            let mut st = tx.prepare(
+                "INSERT INTO history(url, title, visits, typed, last) VALUES(?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(url) DO UPDATE SET visits = MAX(visits, ?3), typed = MAX(typed, ?4), last = MAX(last, ?5),
+                 title = CASE WHEN title = '' THEN ?2 ELSE title END",
+            )?;
+            for (u, t, v, ty, l) in rows {
+                n += st.execute(params![u, t, v, ty, l])?;
+            }
+        }
+        tx.commit()?;
+        Ok(n)
+    })
+    .unwrap_or(0)
+}
+
+/// Add an imported bookmark unless the same address is already bookmarked; a keyword is kept
+/// when no other bookmark uses it. Returns true if added.
+pub fn import_bookmark(url: &str, title: &str, folder: &str, keyword: &str, added: i64) -> bool {
+    if bookmark_for(url).is_some() {
+        return false;
+    }
+    let kw = if keyword.is_empty() || bookmark_by_keyword(keyword).is_some() { "" } else { keyword };
+    with(|c| {
+        c.execute(
+            "INSERT INTO bookmarks(url, title, folder, keyword, added) VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![url, title, folder, kw, if added > 0 { added } else { now() }],
+        )
+    })
+    .is_some()
+}

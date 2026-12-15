@@ -1,0 +1,88 @@
+<style>
+.profiles{display:grid;gap:10px;margin-top:6px}
+.prof{display:flex;align-items:center;gap:14px;padding:14px 16px;cursor:pointer;border:1px solid var(--border);border-radius:var(--radius,14px);background:var(--surface);backdrop-filter:blur(14px)}
+.prof:hover{background:var(--surface2)}
+.prof.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.prof .logo{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:17px;background:var(--grad);color:var(--on-accent);flex:none}
+.prof .grow{flex:1;min-width:0}
+.prof .path{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.what{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}
+.opt{display:flex;gap:12px;align-items:flex-start;padding:14px;border:1px solid var(--border);border-radius:var(--radius,14px);background:var(--surface);cursor:pointer;backdrop-filter:blur(14px)}
+.opt:hover{background:var(--surface2)}
+.opt input{margin-top:3px;accent-color:var(--accent);width:17px;height:17px}
+.opt b{display:block}
+.opt .n{font-size:22px;font-weight:700;background:var(--grad);-webkit-background-clip:text;color:transparent;line-height:1.2}
+.opt .d{font-size:12.5px;color:var(--muted)}
+.opt.off{opacity:.45;pointer-events:none}
+.go{display:flex;align-items:center;gap:14px;margin-top:22px;flex-wrap:wrap}
+.go .primary{padding:10px 22px;font-size:15px}
+.pp{display:none;margin-top:14px;padding:14px 16px;align-items:center;gap:12px}
+.pp.show{display:flex}
+.result{margin-top:22px;padding:18px}
+.result .row{min-height:0;padding:6px 4px}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--accent-soft);border-top-color:var(--accent);animation:sp 0.8s linear infinite;display:inline-block;vertical-align:-3px}
+@keyframes sp{to{transform:rotate(360deg)}}
+</style>
+<div class=wrap style="max-width:820px">
+  <h1>Import from Firefox</h1>
+  <div class=sub>Bring over bookmarks, history, saved passwords and the sites you're signed in to. Everything is read and decrypted on this computer; passwords go straight into your system keyring. Firefox can stay open.</div>
+  <h2>Profile</h2>
+  <div class=profiles id=profiles><div class="empty loose"><span class=spin></span> Looking for Firefox, LibreWolf, Zen, Floorp and Waterfox profiles…</div></div>
+  <div id=rest hidden>
+    <h2>What to bring</h2>
+    <div class=what id=what></div>
+    <div class="card pp" id=pp><div class=grow><b>This profile has a primary password</b><div class=muted style="font-size:12.5px">Needed to decrypt its saved passwords. It's only used for this import.</div></div><input type=password id=ppw placeholder="Primary password" style="width:220px"></div>
+    <div class=go><button class=primary id=go>Import</button><span class="muted loose" id=note>Already-present bookmarks and passwords are kept; history is merged.</span></div>
+    <div id=result></div>
+  </div>
+</div>
+<script>
+let profiles = [], sel = 0;
+const OPTS = [
+  ['bookmarks', 'Bookmarks', 'With folders and keywords.'],
+  ['history', 'History', 'For address-bar suggestions and top sites.'],
+  ['passwords', 'Passwords', 'Decrypted here, stored in the system keyring.'],
+  ['cookies', 'Signed-in sites', 'Cookies, so you stay logged in.'],
+];
+const fmt = (n) => Number(n || 0).toLocaleString();
+function render() {
+  K.$('#profiles').innerHTML = profiles.length ? profiles.map((p, i) => `<div class="prof ${i === sel ? 'on' : ''}" data-i=${i}><div class=logo>${K.esc(p.browser[0])}</div><div class=grow><b>${K.esc(p.browser)} · ${K.esc(p.name)}</b>${p.default ? ' <span class=pill>in use</span>' : ''}<div class=path>${K.esc(p.path)}</div></div><div class=muted style="font-size:12.5px;text-align:right">${fmt(p.bookmarks)} bookmarks<br>${fmt(p.passwords)} passwords</div></div>`).join('')
+    : `<div class="card empty">No Firefox-family profiles were found in the usual places.</div>`;
+  K.$('#rest').hidden = !profiles.length;
+  if (!profiles.length) return;
+  const p = profiles[sel];
+  const prev = Object.fromEntries(K.$$('#what input').map((i) => [i.dataset.k, i.checked]));
+  K.$('#what').innerHTML = OPTS.map(([k, t, d]) => {
+    const n = p[k] || 0;
+    const on = prev[k] ?? n > 0;
+    return `<label class="opt ${n ? '' : 'off'}"><input type=checkbox data-k=${k} ${on && n ? 'checked' : ''}><div><b>${t}</b><div class=n>${fmt(n)}</div><div class=d>${d}</div></div></label>`;
+  }).join('');
+  K.$('#pp').classList.toggle('show', !!p.primaryPassword && p.passwords > 0);
+}
+K.$('#profiles').addEventListener('click', (e) => {
+  const c = e.target.closest('.prof');
+  if (c) { sel = +c.dataset.i; render(); }
+});
+K.$('#go').onclick = async () => {
+  const p = profiles[sel];
+  const params = { path: p.path, primaryPassword: K.$('#ppw').value };
+  K.$$('#what input').forEach((i) => (params[i.dataset.k] = i.checked));
+  if (!OPTS.some(([k]) => params[k])) return K.toast('Pick something to import');
+  const b = K.$('#go');
+  b.disabled = true;
+  b.innerHTML = '<span class=spin></span> Importing…';
+  K.$('#result').innerHTML = params.passwords ? '<div class="muted loose" style="margin-top:14px">Your keyring may ask to be unlocked.</div>' : '';
+  try {
+    const r = await K.call('import.run', params);
+    const line = (k, t, href) => (r[k] != null ? `<div class=row><span class=grow>${t}</span><b>${fmt(r[k])}</b>${href ? `<a href="${href}" style="margin-left:14px">Open</a>` : ''}</div>` : '');
+    K.$('#result').innerHTML = `<div class="card result"><b style="font-size:16px">${r.errors.length ? 'Imported, with problems' : 'Done'}</b>
+      ${line('bookmarks', 'New bookmarks', 'kestrel://bookmarks')}${line('history', 'History entries merged', 'kestrel://history')}${line('passwords', 'Passwords saved to the keyring', 'kestrel://passwords')}${line('cookies', 'Cookies (signed-in sites)')}
+      ${r.errors.map((e) => `<div class=note style="color:#e06c75;margin-top:8px">${K.esc(e)}</div>`).join('')}</div>`;
+  } catch (err) {
+    K.$('#result').innerHTML = `<div class="card result" style="color:#e06c75">${K.esc(err.message || err)}</div>`;
+  }
+  b.disabled = false;
+  b.textContent = 'Import again';
+};
+K.call('import.profiles').then((v) => { profiles = v; sel = Math.max(0, profiles.findIndex((p) => p.default)); render(); });
+</script>

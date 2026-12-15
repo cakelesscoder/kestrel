@@ -17,7 +17,7 @@ kbd{font:600 11.5px/1 ui-monospace,monospace;background:var(--surface2);border:1
   <div class=sub>Give a bookmark a <b>keyword</b> to open it by typing that word in the address bar. Put <code>%s</code> in its address to make it a search shortcut.</div>
   <div class=toolbar>
     <input class="search grow" id=q placeholder="Search bookmarks" autofocus>
-    <select id=imp><option value="">Import…</option><option value=firefox>From Firefox</option><option value=librewolf>From LibreWolf</option><option value=zen>From Zen</option><option value=chromium>From Chromium</option><option value=chrome>From Chrome</option><option value=brave>From Brave</option><option value=vivaldi>From Vivaldi</option><option value=file>From an HTML file…</option></select>
+    <select id=imp><option value="">Import…</option><option value=firefox-all>Everything from Firefox…</option><option value=firefox>Bookmarks from Firefox</option><option value=librewolf>From LibreWolf</option><option value=zen>From Zen</option><option value=chromium>From Chromium</option><option value=chrome>From Chrome</option><option value=brave>From Brave</option><option value=vivaldi>From Vivaldi</option><option value=file>From an HTML file…</option></select>
     <button id=exp>Export</button>
     <input type=file id=file accept=".html,.htm" hidden>
   </div>
@@ -56,6 +56,7 @@ K.$('#list').addEventListener('click', async (e) => {
 K.$('#imp').onchange = async (e) => {
   const v = e.target.value; e.target.value = '';
   if (v === 'file') { K.$('#file').click(); return; }
+  if (v === 'firefox-all') { K.call('open', { url: 'kestrel://import' }); return; }
   if (!v) return;
   try { const n = await K.call('bookmarks.importBrowser', { browser: v }); K.toast(`Imported ${n} bookmarks`); load(); } catch (err) { K.toast(err.message); }
 };

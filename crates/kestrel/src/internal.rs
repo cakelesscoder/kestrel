@@ -37,6 +37,7 @@ fn page(name: &str) -> Option<(&'static str, &'static str)> {
         "settings" => ("Settings", include_str!("pages/settings.html")),
         "appearance" => ("Appearance", include_str!("pages/appearance.html")),
         "passwords" => ("Passwords", include_str!("pages/passwords.html")),
+        "import" => ("Import", include_str!("pages/import.html")),
         "help" => ("Keyboard shortcuts", include_str!("pages/help.html")),
         "source" => ("Source", include_str!("pages/source.html")),
         _ => return None,
@@ -296,6 +297,17 @@ pub fn handle_message(tab: &Rc<Tab>, msg: &Value) {
             engine::set_feature(&s("id"), p["enabled"].as_bool().unwrap_or(false));
             Ok(Value::Null)
         }
+        "import.profiles" => {
+            crate::features::background(
+                || crate::import::profiles().iter().map(crate::import::summary).collect::<Vec<_>>(),
+                move |v| reply.ok(json!(v)),
+            );
+            return;
+        }
+        "import.run" => {
+            run_import(p.clone(), reply);
+            return;
+        }
         m if m.starts_with("passwords.") => {
             crate::features::passwords_api(&m["passwords.".len()..], p, reply.clone());
             return;
@@ -307,6 +319,48 @@ pub fn handle_message(tab: &Rc<Tab>, msg: &Value) {
         other => Err(format!("unknown method {other}")),
     };
     reply.result(r);
+}
+
+/// Import from a Firefox-family profile. Passwords and cookies are read (and passwords
+/// stored in the keyring) on a worker thread; bookmarks, history and the cookie store are
+/// written on the main thread, where the Kestrel database and WebKit live.
+fn run_import(p: Value, reply: Reply) {
+    let path = p["path"].as_str().unwrap_or("").to_string();
+    let Some(profile) = crate::import::profiles().into_iter().find(|x| x.path.to_string_lossy() == path) else {
+        return reply.err("That profile wasn't found");
+    };
+    let want = |k: &str| p[k].as_bool().unwrap_or(false);
+    let (bm, hist, pw, ck) = (want("bookmarks"), want("history"), want("passwords"), want("cookies"));
+    let primary = p["primaryPassword"].as_str().unwrap_or("").to_string();
+    let prof2 = profile.clone();
+    crate::features::background(
+        move || {
+            let passwords = if pw {
+                Some(crate::import::read_logins(&prof2.path, &primary).and_then(|l| crate::features::vault()?.save_many(l)))
+            } else {
+                None
+            };
+            let cookies = if ck { Some(crate::import::read_cookies(&prof2)) } else { None };
+            (passwords, cookies)
+        },
+        move |(passwords, cookies)| {
+            let mut out = serde_json::Map::new();
+            let mut errors = Vec::new();
+            let mut put = |k: &str, r: Option<Result<usize, String>>| match r {
+                Some(Ok(n)) => {
+                    out.insert(k.into(), json!(n));
+                }
+                Some(Err(e)) => errors.push(format!("{k}: {e}")),
+                None => {}
+            };
+            put("bookmarks", bm.then(|| crate::import::bookmarks(&profile)));
+            put("history", hist.then(|| crate::import::history(&profile)));
+            put("passwords", passwords);
+            put("cookies", cookies.map(|r| r.map(crate::import::add_cookies)));
+            out.insert("errors".into(), json!(errors));
+            reply.ok(Value::Object(out));
+        },
+    );
 }
 
 /// Re-apply whatever a settings change affects.

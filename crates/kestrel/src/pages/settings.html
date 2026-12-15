@@ -32,6 +32,7 @@ const sections = [
     ['homepage', 'text', 'New tab / home page'],
     ['download_dir', 'text', 'Download folder'],
     ['ask_download_location', 'bool', 'Ask where to save each download'],
+    ['__import', 'link', 'Import from Firefox', 'Bookmarks, history, saved passwords and signed-in sites from Firefox, LibreWolf, Zen and friends. <a href="#" data-url="kestrel://import">Open Import</a>'],
   ]],
   ['appearance', 'Appearance', [
     ['__appearance', 'link', 'Themes, transparency and layout', 'Colour themes (presets, Pywal, your own), blurred wallpaper or see-through window, tab panel and toolbar transparency, tab and address bar layout. <a href="#" data-url="kestrel://appearance">Open Appearance</a>'],
@@ -88,7 +89,7 @@ const ctl = ([k, type, label, desc = '', opts]) => {
   else if (type === 'select') c = `<select data-k=${k} ${typeof opts[0][0] === 'number' ? 'data-num=1' : ''}>${opts.map(([v, n]) => `<option value="${v}" ${String(val(k)) === String(v) ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
   else if (type === 'engine') c = `<select data-k=${k}>${Object.keys(S.search_engines).map((e) => `<option value="${e}" ${val(k) === e ? 'selected' : ''}>${K.esc(K.host(S.search_engines[e]))} (${e})</option>`).join('')}</select>`;
   else if (type === 'lang') c = `<select data-k=${k} id=langsel><option value="${K.esc(val(k))}">${K.esc(val(k))}</option></select>`;
-  else if (type === 'link') return `<div class=set><div class=grow>${label}<div class=d>${desc}</div></div><button class=primary data-open="kestrel://appearance">Open</button></div>`;
+  else if (type === 'link') return `<div class=set><div class=grow>${label}<div class=d>${desc}</div></div><button class=primary data-open="${(desc.match(/data-url="([^"]+)"/) || [, 'kestrel://appearance'])[1]}">Open</button></div>`;
   else if (type === 'blur') {
     if (!info.niri) return `<div class=set><div class=grow>${label}<div class=d>Kestrel sets this on niri. On other desktops, use the compositor's own blur rules (app id <code>kestrel</code>).</div></div></div>`;
     c = `<select id=blurmode>${[['off', 'Off'], ['windows', 'Windows behind'], ['wallpaper', 'Wallpaper only']].map(([v, n]) => `<option value=${v} ${S.blur === v ? 'selected' : ''}>${n}</option>`).join('')}</select><input type=range id=blurstr min=1 max=5 value="${S.blur_strength}" style="width:100px" title="Strength">`;
