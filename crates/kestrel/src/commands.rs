@@ -27,6 +27,8 @@ const LIST: &[Cmd] = &[
     Cmd { name: "tabs-top", title: "Tabs on top", keys: "" },
     Cmd { name: "window-new", title: "New window", keys: "Ctrl+N" },
     Cmd { name: "private", title: "New private window", keys: "Ctrl+Shift+P" },
+    Cmd { name: "container", title: "Open in container… (new tab with its own cookies)", keys: "Ctrl+." },
+    Cmd { name: "containers", title: "Containers: add, rename, recolour", keys: "" },
     Cmd { name: "palette", title: "Command palette", keys: "Ctrl+K  :" },
     Cmd { name: "find", title: "Find in page", keys: "Ctrl+F  /" },
     Cmd { name: "translate", title: "Translate page", keys: "Ctrl+Shift+L" },
@@ -174,6 +176,7 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
             w.new_tab("kestrel://newtab", true);
         }
         "palette" => win.open_palette(arg),
+        "container" | "container-reopen" | "containers" => crate::containers::command(win, name, arg),
         "find" => win.open_find(),
         "translate" => {
             if let Some(t) = tab {
@@ -404,6 +407,12 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
                     eprintln!("jseval: {text}");
                     w.toast(&text.chars().take(400).collect::<String>());
                 });
+            }
+        }
+        // Test hook (only with KESTREL_DEBUG_CMDS): JS in Kestrel's isolated world.
+        "jseval-kestrel" if std::env::var_os("KESTREL_DEBUG_CMDS").is_some() => {
+            if let Some(t) = tab {
+                t.eval(arg, |r| eprintln!("jseval-kestrel: {}", r.unwrap_or_else(|| "undefined".into())));
             }
         }
         "set" => {

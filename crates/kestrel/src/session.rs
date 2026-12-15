@@ -23,6 +23,9 @@ struct SessionTab {
     pinned: bool,
     #[serde(default)]
     state: String,
+    /// Container id, if the tab was in one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    container: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -76,6 +79,7 @@ pub fn save_now() {
                     title: t.title(),
                     pinned: t.pinned.get(),
                     state: t.session_bytes().map(|b| glib::base64_encode(&b).to_string()).unwrap_or_default(),
+                    container: t.container.borrow().clone(),
                 })
                 .filter(|t| !t.uri.is_empty())
                 .collect(),
@@ -113,6 +117,7 @@ pub fn restore() -> bool {
         let current = sw.current.min(sw.tabs.len() - 1);
         for (i, st) in sw.tabs.iter().enumerate() {
             let tab = Tab::new(&w, false);
+            tab.set_container(st.container.clone());
             let bytes = if st.state.is_empty() { None } else { Some(glib::Bytes::from_owned(glib::base64_decode(&st.state))) };
             tab.set_lazy(&st.uri, &st.title, bytes);
             if st.pinned {

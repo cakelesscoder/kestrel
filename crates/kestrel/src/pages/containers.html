@@ -1,0 +1,67 @@
+<style>
+.dot{width:14px;height:14px;border-radius:50%;flex:none}
+.swatches{display:flex;gap:6px}
+.sw{width:22px;height:22px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}
+.sw.on{border-color:var(--fg);box-shadow:0 0 0 2px var(--bg-solid) inset}
+.row input.name{flex:1;min-width:0;background:transparent;border-color:transparent;font-weight:600}
+.row input.name:hover,.row input.name:focus{background:var(--surface2);border-color:var(--border)}
+.count{font-size:12.5px;color:var(--muted);white-space:nowrap;min-width:60px;text-align:right}
+.newbox{display:flex;gap:10px;align-items:center;padding:12px 14px;margin-top:12px}
+.newbox input{flex:1}
+</style>
+<div class=wrap style="max-width:820px">
+  <h1>Containers</h1>
+  <div class=sub>Each container keeps its own cookies and site data, so you can be signed in to a site twice, and sites can't follow you from one to another. History and bookmarks are shared. Open one with right-click on <b>+</b>, <b>Ctrl+.</b>, or "Open link in container" on a link.</div>
+  <h2>Your containers</h2>
+  <div id=list><div class=empty>Loading…</div></div>
+  <div class="card newbox"><span class=dot id=newdot></span><input id=newname placeholder="New container name"><div class=swatches id=newsw></div><button class=primary id=add>Add</button></div>
+</div>
+<script>
+let data = { containers: [], colors: [] }, newColor = 'turquoise';
+const sw = (sel) => data.colors.map((c) => `<button class="sw ${c.name === sel ? 'on' : ''}" data-color=${c.name} title="${c.name}" style="background:${c.hex}"></button>`).join('');
+const hexOf = (n) => (data.colors.find((c) => c.name === n) || { hex: '#888' }).hex;
+function render() {
+  const n = data.containers.length;
+  K.$('#list').innerHTML = n ? `<div class=card>${data.containers.map((c, i) => `<div class=row data-id="${K.esc(c.id)}">
+    <span class=dot style="background:${c.hex}"></span>
+    <input class=name value="${K.esc(c.name)}" title="Rename">
+    <div class=swatches>${sw(c.color)}</div>
+    <span class=count>${c.tabs ? c.tabs + (c.tabs === 1 ? ' tab' : ' tabs') : ''}</span>
+    <button class=ghost data-up ${i === 0 ? 'disabled' : ''} title="Move up">↑</button>
+    <button class=ghost data-open>Open tab</button>
+    <button class="ghost danger" data-del title="Delete">✕</button></div>`).join('')}</div>`
+    : `<div class=empty>No containers. Add one below.</div>`;
+  K.$('#newsw').innerHTML = sw(newColor);
+  K.$('#newdot').style.background = hexOf(newColor);
+}
+async function load() { data = await K.call('containers.list'); render(); }
+const save = async (c) => { try { await K.call('containers.save', c); } catch (e) { K.toast(e.message); } load(); };
+K.$('#list').addEventListener('click', async (e) => {
+  const row = e.target.closest('[data-id]'); if (!row) return;
+  const c = data.containers.find((x) => x.id === row.dataset.id);
+  const s = e.target.closest('[data-color]');
+  if (s) return save({ id: c.id, name: c.name, color: s.dataset.color });
+  if (e.target.closest('[data-open]')) return K.call('containers.open', { id: c.id });
+  if (e.target.closest('[data-up]')) { await K.call('containers.move', { id: c.id, delta: -1 }); return load(); }
+  if (e.target.closest('[data-del]')) {
+    const tabs = c.tabs ? ` Its ${c.tabs} open ${c.tabs === 1 ? 'tab' : 'tabs'} will close.` : '';
+    if (!confirm(`Delete the ${c.name} container?\n\nIts cookies and site data (sign-ins, saved site settings) are deleted too.${tabs}`)) return;
+    await K.call('containers.delete', { id: c.id });
+    K.toast(`${c.name} deleted`);
+    load();
+  }
+});
+K.$('#list').addEventListener('change', (e) => {
+  if (!e.target.classList.contains('name')) return;
+  const c = data.containers.find((x) => x.id === e.target.closest('[data-id]').dataset.id);
+  const name = e.target.value.trim();
+  if (!name) { e.target.value = c.name; return; }
+  save({ id: c.id, name, color: c.color });
+});
+K.$('#list').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.classList.contains('name')) e.target.blur(); });
+K.$('#newsw').addEventListener('click', (e) => { const s = e.target.closest('[data-color]'); if (s) { newColor = s.dataset.color; render(); } });
+const add = async () => { const name = K.$('#newname').value.trim(); if (!name) return K.toast('Give it a name'); await save({ name, color: newColor }); K.$('#newname').value = ''; };
+K.$('#add').onclick = add;
+K.$('#newname').addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+load();
+</script>

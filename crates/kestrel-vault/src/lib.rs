@@ -15,14 +15,20 @@
 //! `gio::spawn_blocking`. Calls may block while the keyring shows an unlock
 //! prompt; they give up after [`CALL_TIMEOUT`].
 //!
+//! Payment cards live in the same collection under `dev.kestrel.Card`, see [`cards`].
+//! Tests use [`Vault::open_namespaced`] with their own schema prefix, so they can never
+//! touch real items.
+//!
 //! The "never save for this site" list is a JSON file (`never-save.json`) in
 //! the vault data dir, see [`never`](crate::Vault::is_never).
 
+pub mod cards;
 mod csv;
 mod never;
 mod origin;
 
 pub use crate::csv::{CsvImport, CsvLogin, parse_logins as parse_csv, write_logins as write_csv};
+pub use crate::cards::{Card, CardInfo};
 pub use crate::origin::{normalize_origin, origin_host};
 
 use std::collections::HashMap;
@@ -34,6 +40,8 @@ use oo7::dbus::{Collection, Error as DbusError, Service};
 
 /// `xdg:schema` attribute value of every Kestrel login item.
 pub const SCHEMA: &str = "dev.kestrel.Login";
+/// Schema prefix of the real store (`{prefix}.Login`, `{prefix}.Card`).
+pub const NAMESPACE: &str = "dev.kestrel";
 /// The JS form script, to be injected into the "kestrel" script world.
 pub const PASSWORDS_JS: &str = include_str!("../js/passwords.js");
 /// How long a blocking call waits for the worker (covers an unlock prompt).
@@ -68,6 +76,9 @@ enum Req {
     Delete(String, String),
     List,
     Export,
+    Cards,
+    SaveCard(Card),
+    DeleteCard(String),
 }
 
 enum Resp {
@@ -75,6 +86,15 @@ enum Resp {
     Password(Option<String>),
     Count(usize),
     Export(Vec<(Login, String)>),
+    Cards(Vec<(Card, CardInfo)>),
+    Id(String),
+}
+
+/// Item schemas this vault reads and writes.
+#[derive(Clone)]
+struct Schemas {
+    login: String,
+    card: String,
 }
 
 type Job = (Req, mpsc::Sender<Result<Resp, String>>);
@@ -90,10 +110,17 @@ impl Vault {
 
     /// Open the vault keeping its non-secret state (`never-save.json`) in `dir`.
     pub fn open_with(dir: &Path) -> Result<Vault, String> {
+        Self::open_namespaced(dir, NAMESPACE)
+    }
+
+    /// Like [`Vault::open_with`], with items under `{namespace}.Login` / `{namespace}.Card`
+    /// instead of the real `dev.kestrel.*` (tests use a namespace of their own).
+    pub fn open_namespaced(dir: &Path, namespace: &str) -> Result<Vault, String> {
         let (tx, rx) = mpsc::channel::<Job>();
+        let schemas = Schemas { login: format!("{namespace}.Login"), card: format!("{namespace}.Card") };
         std::thread::Builder::new()
             .name("kestrel-vault".into())
-            .spawn(move || worker(rx))
+            .spawn(move || worker(rx, schemas))
             .map_err(|e| format!("spawn vault worker: {e}"))?;
         Ok(Vault {
             inner: Arc::new(Inner { tx: Mutex::new(tx), never: never::NeverList::load(dir), dir: dir.to_path_buf() }),
@@ -217,6 +244,44 @@ impl Vault {
         }
     }
 
+    /// Saved cards (without numbers), newest first.
+    pub fn cards(&self) -> Result<Vec<CardInfo>, String> {
+        match self.call(Req::Cards)? {
+            Resp::Cards(v) => Ok(v.into_iter().map(|(_, i)| i).collect()),
+            _ => unreachable!(),
+        }
+    }
+
+    /// One saved card with its full number, for filling a form or the edit dialog.
+    pub fn card(&self, id: &str) -> Result<Option<Card>, String> {
+        match self.call(Req::Cards)? {
+            Resp::Cards(v) => Ok(v.into_iter().map(|(c, _)| c).find(|c| c.id == id)),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Every saved card with its full number (to spot duplicates before offering to save).
+    pub fn cards_full(&self) -> Result<Vec<Card>, String> {
+        match self.call(Req::Cards)? {
+            Resp::Cards(v) => Ok(v.into_iter().map(|(c, _)| c).collect()),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Save a card: replaces the card with the same id, else adds one. Returns its id.
+    pub fn save_card(&self, card: Card) -> Result<String, String> {
+        let card = card.normalized()?;
+        match self.call(Req::SaveCard(card))? {
+            Resp::Id(id) => Ok(id),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Delete a saved card (no error if absent).
+    pub fn delete_card(&self, id: &str) -> Result<(), String> {
+        self.call(Req::DeleteCard(id.to_string())).map(|_| ())
+    }
+
     /// Export every Kestrel login as `url,username,password` CSV
     /// (contains plaintext passwords: the caller must handle it carefully).
     pub fn export_csv(&self) -> Result<String, String> {
@@ -231,14 +296,15 @@ impl Vault {
 
 // ---------------------------------------------------------------- worker ---
 
-#[derive(Default)]
 struct State {
     service: Option<Service>,
     coll: Option<Collection>,
+    schemas: Schemas,
 }
 
-fn worker(rx: mpsc::Receiver<Job>) {
-    let mut st = State::default();
+fn worker(rx: mpsc::Receiver<Job>, schemas: Schemas) {
+    let fresh = || State { service: None, coll: None, schemas: schemas.clone() };
+    let mut st = fresh();
     while let Ok((req, reply)) = rx.recv() {
         let mut res = futures_lite::future::block_on(st.run(&req));
         if let Err(e) = &res
@@ -246,7 +312,7 @@ fn worker(rx: mpsc::Receiver<Job>) {
         {
             // Stale connection / collection (ksecretd restarted, wallet
             // closed, ...): reconnect once.
-            st = State::default();
+            st = fresh();
             res = futures_lite::future::block_on(st.run(&req));
         }
         let _ = reply.send(res.map_err(describe));
@@ -291,20 +357,22 @@ impl State {
     }
 
     async fn run(&mut self, req: &Req) -> Result<Resp, DbusError> {
+        let schemas = self.schemas.clone();
+        let schema = schemas.login.as_str();
         let coll = self.collection().await?;
         match req {
             Req::Find(origin) => {
-                let items = coll.search_items(&[("xdg:schema", SCHEMA), ("origin", origin.as_str())]).await?;
-                Ok(Resp::Logins(logins(items).await?.into_iter().map(|(l, _)| l).collect()))
+                let items = coll.search_items(&[("xdg:schema", schema), ("origin", origin.as_str())]).await?;
+                Ok(Resp::Logins(logins(items, schema).await?.into_iter().map(|(l, _)| l).collect()))
             }
             Req::List => {
-                let items = coll.search_items(&[("xdg:schema", SCHEMA)]).await?;
-                Ok(Resp::Logins(logins(items).await?.into_iter().map(|(l, _)| l).collect()))
+                let items = coll.search_items(&[("xdg:schema", schema)]).await?;
+                Ok(Resp::Logins(logins(items, schema).await?.into_iter().map(|(l, _)| l).collect()))
             }
             Req::Export => {
-                let items = coll.search_items(&[("xdg:schema", SCHEMA)]).await?;
+                let items = coll.search_items(&[("xdg:schema", schema)]).await?;
                 let mut out = Vec::new();
-                for (login, item) in logins(items).await? {
+                for (login, item) in logins(items, schema).await? {
                     item_unlock(&item).await?;
                     let secret = item.secret().await?;
                     out.push((login, String::from_utf8_lossy(secret.as_bytes()).into_owned()));
@@ -312,7 +380,7 @@ impl State {
                 Ok(Resp::Export(out))
             }
             Req::Password(origin, username) => {
-                let items = coll.search_items(&attrs(origin, username)).await?;
+                let items = coll.search_items(&attrs(schema, origin, username)).await?;
                 let Some(item) = items.first() else { return Ok(Resp::Password(None)) };
                 item_unlock(item).await?;
                 let secret = item.secret().await?;
@@ -320,7 +388,7 @@ impl State {
             }
             Req::Save(list) => {
                 for l in list {
-                    let attrs = attrs(&l.origin, &l.username);
+                    let attrs = attrs(schema, &l.origin, &l.username);
                     let label = format!("Kestrel: {} @ {}", l.username, origin_host(&l.origin));
                     let items = coll.search_items(&attrs).await?;
                     if let Some((first, rest)) = items.split_first() {
@@ -339,7 +407,50 @@ impl State {
                 Ok(Resp::Count(list.len()))
             }
             Req::Delete(origin, username) => {
-                for item in coll.search_items(&attrs(origin, username)).await? {
+                for item in coll.search_items(&attrs(schema, origin, username)).await? {
+                    item.delete(None).await?;
+                }
+                Ok(Resp::Count(0))
+            }
+            Req::Cards => {
+                let mut out = Vec::new();
+                for item in coll.search_items(&[("xdg:schema", schemas.card.as_str())]).await? {
+                    let a: HashMap<String, String> = item.attributes().await?;
+                    let Some(id) = a.get("id").cloned() else { continue };
+                    item_unlock(&item).await?;
+                    let secret = item.secret().await?;
+                    let Ok(mut card) = serde_json::from_slice::<Card>(secret.as_bytes()) else { continue };
+                    card.id = id;
+                    let info = card.info(secs(item.created().await), secs(item.modified().await));
+                    out.push((card, info));
+                }
+                out.sort_by(|a, b| b.1.modified.cmp(&a.1.modified).then_with(|| a.0.id.cmp(&b.0.id)));
+                Ok(Resp::Cards(out))
+            }
+            Req::SaveCard(card) => {
+                let mut card = card.clone();
+                if card.id.is_empty() {
+                    card.id = new_id();
+                }
+                let attrs = [("xdg:schema", schemas.card.as_str()), ("id", card.id.as_str())];
+                let mut stored = card.clone();
+                stored.id = String::new();
+                let json = serde_json::to_string(&stored).unwrap_or_default();
+                let items = coll.search_items(&attrs).await?;
+                if let Some((first, rest)) = items.split_first() {
+                    item_unlock(first).await?;
+                    first.set_secret(oo7::Secret::text(&json)).await?;
+                    first.set_label(&card.label()).await?;
+                    for dup in rest {
+                        dup.delete(None).await?;
+                    }
+                } else {
+                    coll.create_item(&card.label(), &attrs, oo7::Secret::text(&json), true, None).await?;
+                }
+                Ok(Resp::Id(card.id))
+            }
+            Req::DeleteCard(id) => {
+                for item in coll.search_items(&[("xdg:schema", schemas.card.as_str()), ("id", id.as_str())]).await? {
                     item.delete(None).await?;
                 }
                 Ok(Resp::Count(0))
@@ -348,8 +459,16 @@ impl State {
     }
 }
 
-fn attrs<'a>(origin: &'a str, username: &'a str) -> [(&'static str, &'a str); 3] {
-    [("xdg:schema", SCHEMA), ("origin", origin), ("username", username)]
+fn attrs<'a>(schema: &'a str, origin: &'a str, username: &'a str) -> [(&'static str, &'a str); 3] {
+    [("xdg:schema", schema), ("origin", origin), ("username", username)]
+}
+
+/// A random-enough opaque id for a new card.
+fn new_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    format!("{:016x}", h.finish())
 }
 
 async fn item_unlock(item: &oo7::dbus::Item) -> Result<(), DbusError> {
@@ -360,11 +479,11 @@ async fn item_unlock(item: &oo7::dbus::Item) -> Result<(), DbusError> {
 }
 
 /// Read attributes/timestamps of items; keeps the item for follow-up calls.
-async fn logins(items: Vec<oo7::dbus::Item>) -> Result<Vec<(Login, oo7::dbus::Item)>, DbusError> {
+async fn logins(items: Vec<oo7::dbus::Item>, schema: &str) -> Result<Vec<(Login, oo7::dbus::Item)>, DbusError> {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let a: HashMap<String, String> = item.attributes().await?;
-        if a.get("xdg:schema").map(String::as_str) != Some(SCHEMA) {
+        if a.get("xdg:schema").map(String::as_str) != Some(schema) {
             continue;
         }
         let (Some(origin), Some(username)) = (a.get("origin"), a.get("username")) else { continue };
@@ -403,5 +522,40 @@ mod tests {
         v.set_never("bank.example", false);
         assert!(!v.is_never("https://bank.example"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Card round trip through a Secret Service, under a test-only schema
+    /// (`dev.kestrel.Test.Card`), so real items can't be touched.
+    ///
+    /// It only runs when `KESTREL_VAULT_TEST_ISOLATED=1`, which promises the test runs on a
+    /// private session bus (`dbus-run-session -- cargo test`): with no keyring there it
+    /// checks that the friendly "no keyring" error comes back; with a throwaway keyring
+    /// daemon on that bus it saves, reads, updates and deletes a card.
+    #[test]
+    fn cards_round_trip_isolated() {
+        if std::env::var("KESTREL_VAULT_TEST_ISOLATED").as_deref() != Ok("1") {
+            eprintln!("skipped: set KESTREL_VAULT_TEST_ISOLATED=1 and run inside dbus-run-session");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("kestrel-vault-cards-{}", std::process::id()));
+        let v = Vault::open_namespaced(&dir, "dev.kestrel.Test").unwrap();
+        let card = Card { name: "Ada Lovelace".into(), number: "4242 4242 4242 4242".into(), exp_month: 9, exp_year: 2030, ..Default::default() };
+        match v.save_card(card) {
+            Err(e) => {
+                assert!(e.contains("No system keyring"), "unexpected error: {e}");
+                eprintln!("no keyring on this bus: got the friendly error: {e}");
+            }
+            Ok(id) => {
+                let list = v.cards().unwrap();
+                assert!(list.iter().any(|c| c.id == id && c.last4 == "4242" && c.brand == "Visa"));
+                let full = v.card(&id).unwrap().unwrap();
+                assert_eq!(full.number, "4242424242424242");
+                v.save_card(Card { exp_year: 2031, ..full }).unwrap();
+                assert_eq!(v.card(&id).unwrap().unwrap().exp_year, 2031);
+                v.delete_card(&id).unwrap();
+                assert!(v.card(&id).unwrap().is_none());
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

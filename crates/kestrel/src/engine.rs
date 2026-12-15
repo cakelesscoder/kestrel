@@ -18,6 +18,34 @@ pub const PAGE_JS: &str = include_str!("js/kestrel.js");
 thread_local! {
     static NORMAL: RefCell<Option<WebContext>> = const { RefCell::new(None) };
     static PRIVATE: RefCell<Option<WebContext>> = const { RefCell::new(None) };
+    /// Container contexts (container id → context), made when a container tab first loads.
+    static CONTAINERS: RefCell<std::collections::HashMap<String, WebContext>> = RefCell::new(Default::default());
+}
+
+/// Where a container keeps its cookies and site data, and its cache.
+pub fn container_dirs(id: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    (settings::data_dir().join("containers").join(id), settings::cache_dir().join("containers").join(id))
+}
+
+/// The context of a container tab: its own cookies, storage and cache, otherwise set up
+/// like the normal one (kestrel:// pages, downloads, content blocking, privacy settings).
+pub fn container_context(id: &str) -> WebContext {
+    CONTAINERS.with(|m| {
+        m.borrow_mut()
+            .entry(id.to_string())
+            .or_insert_with(|| {
+                let (data, cache) = container_dirs(id);
+                let ctx = make_persistent(&data, &cache, &cache.join("icons"));
+                configure(&ctx);
+                ctx
+            })
+            .clone()
+    })
+}
+
+/// Stop handing out a container's context (it's being deleted). Returns it if it was made.
+pub fn forget_container_context(id: &str) -> Option<WebContext> {
+    CONTAINERS.with(|m| m.borrow_mut().remove(id))
 }
 
 pub fn context(private: bool) -> WebContext {
@@ -37,8 +65,10 @@ fn make_context(private: bool) -> WebContext {
     if private {
         return WebContext::new_ephemeral();
     }
-    let data = settings::data_dir().join("web");
-    let cache = settings::cache_dir().join("web");
+    make_persistent(&settings::data_dir().join("web"), &settings::cache_dir().join("web"), &settings::cache_dir().join("icons"))
+}
+
+fn make_persistent(data: &std::path::Path, cache: &std::path::Path, icons: &std::path::Path) -> WebContext {
     let dm = WebsiteDataManager::builder()
         .base_data_directory(data.to_string_lossy().as_ref())
         .base_cache_directory(cache.to_string_lossy().as_ref())
@@ -47,7 +77,7 @@ fn make_context(private: bool) -> WebContext {
     if let Some(cm) = dm.cookie_manager() {
         cm.set_persistent_storage(data.join("cookies.sqlite").to_string_lossy().as_ref(), CookiePersistentStorage::Sqlite);
     }
-    ctx.set_favicon_database_directory(Some(&settings::cache_dir().join("icons").to_string_lossy()));
+    ctx.set_favicon_database_directory(Some(&icons.to_string_lossy()));
     ctx
 }
 
@@ -86,6 +116,9 @@ pub fn apply_all_contexts() {
                 apply_context_settings(ctx);
             }
         });
+    }
+    for ctx in CONTAINERS.with(|m| m.borrow().values().cloned().collect::<Vec<_>>()) {
+        apply_context_settings(&ctx);
     }
 }
 
