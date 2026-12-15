@@ -1,0 +1,26 @@
+<style>.ico.app{width:40px;height:40px;border-radius:10px;background:var(--surface2)}.ico.app img{position:static;opacity:1;width:80%;height:80%}</style>
+<div class=wrap>
+  <h1>Web apps</h1>
+  <p class=sub>Sites installed as apps open in their own window, without tabs or an address bar, and appear in your app launcher. Each app keeps its own sign-ins. To add one, open the site and choose <b>Install as app…</b> from the menu.</p>
+  <div id=list></div>
+</div>
+<script>
+const render = (apps) => {
+  K.$('#list').innerHTML = apps.length ? `<div class=card>${apps.map((a) => `<div class=row>
+      <div class="ico app">${a.icon ? `<img src="${a.icon}" alt="">` : K.esc(a.name[0] || '?')}</div>
+      <div class=grow><div class=t>${K.esc(a.name)}</div><div class=u>${K.esc(a.url)}</div></div>
+      <button data-open="${K.esc(a.id)}">Open</button><button class=ghost data-remove="${K.esc(a.id)}" data-name="${K.esc(a.name)}">Uninstall</button></div>`).join('')}</div>`
+    : `<div class=empty>No web apps yet. Open a site you use a lot (mail, chat, music…) and choose <b>Install as app…</b> from the menu.</div>`;
+};
+const load = async () => render(await K.call('apps.list'));
+K.$('#list').addEventListener('click', async (e) => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  if (t.dataset.open) K.call('apps.open', { id: t.dataset.open });
+  if (t.dataset.remove && confirm(`Uninstall ${t.dataset.name}? Its sign-ins and data are removed too.`)) {
+    await K.call('apps.remove', { id: t.dataset.remove });
+    load();
+  }
+});
+load();
+</script>

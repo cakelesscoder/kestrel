@@ -41,6 +41,18 @@
   };
   window.addEventListener('load', () => setTimeout(checkGpu, 2500));
 
+  // claude.ai artifacts need third-party cookies and storage for their frame, which Kestrel's
+  // privacy settings block ("This browser isn't supported"); offer the hand-off. The message is drawn by the app after load, so look a few times.
+  if (/(^|\.)claude\.ai$/.test(location.hostname)) {
+    let tries = 0;
+    const checkClaude = () => {
+      const t = (document.body && document.body.innerText) || '';
+      if (/browser isn.t supported|couldn.t load artifact/i.test(t)) { post({ t: 'needs-chromium', what: /artifact/i.test(location.pathname) ? 'This Claude artifact' : 'This Claude page' }); return; }
+      if (++tries < 40) setTimeout(checkClaude, 1500);
+    };
+    window.addEventListener('load', () => setTimeout(checkClaude, 1000));
+  }
+
   // ---------- scrolling ----------
   const scrollable = (el) => {
     if (!el || el === document.body || el === document.documentElement) return false;

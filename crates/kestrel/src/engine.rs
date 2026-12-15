@@ -120,12 +120,40 @@ pub fn apply_view_settings(ws: &WkSettings, host: &str) {
         _ => HardwareAccelerationPolicy::Always,
     });
     apply_features(ws);
-    let ua = site("user_agent").unwrap_or(s.user_agent.clone());
-    if ua.is_empty() {
-        ws.set_user_agent(None);
-    } else {
-        ws.set_user_agent(Some(&ua));
+    set_user_agent(ws, host);
+}
+
+/// Per-site settings for a frame navigation, which mustn't change the user agent: frames
+/// (ads, embeds, about:blank) navigate on their own, and the page's agent has to stay put.
+pub fn apply_view_settings_except_ua(ws: &WkSettings, host: &str) {
+    let ua = ws.user_agent();
+    apply_view_settings(ws, host);
+    ws.set_user_agent(ua.as_deref());
+}
+
+pub fn user_agent_for(host: &str) -> String {
+    let s = settings::get();
+    let ua = crate::db::site_get(host, "user_agent").unwrap_or(s.user_agent);
+    if ua.is_empty() { default_user_agent(host).to_string() } else { ua }
+}
+
+/// Use the user agent for `host`; true if it changed.
+pub fn set_user_agent(ws: &WkSettings, host: &str) -> bool {
+    let ua = user_agent_for(host);
+    if ws.user_agent().as_deref() == Some(ua.as_str()) {
+        return false;
     }
+    ws.set_user_agent(Some(&ua));
+    true
+}
+
+// WebKitGTK's own user agent says "Version/60.5 Safari/605.1.15", a Safari that never
+// existed, which browser checks can trip over. Kestrel says it's a current Safari (it is
+// Safari's engine) on Linux.
+const UA_DEFAULT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+
+pub fn default_user_agent(_host: &str) -> &'static str {
+    UA_DEFAULT
 }
 
 pub fn website_policies(host: &str) -> WebsitePolicies {
@@ -171,6 +199,23 @@ pub fn external_browser() -> Option<String> {
         .iter()
         .find(|b| gtk::glib::find_program_in_path(b).is_some())
         .map(|b| b.to_string())
+}
+
+/// An installed Chromium-family browser, for pages that only run there.
+pub fn chromium_browser() -> Option<(&'static str, &'static str)> {
+    [
+        ("google-chrome-stable", "Chrome"),
+        ("chromium", "Chromium"),
+        ("brave", "Brave"),
+        ("vivaldi-stable", "Vivaldi"),
+        ("microsoft-edge-stable", "Edge"),
+    ]
+    .into_iter()
+    .find(|(b, _)| gtk::glib::find_program_in_path(b).is_some())
+}
+
+pub fn open_with(prog: &str, uri: &str) -> Result<(), String> {
+    std::process::Command::new(prog).arg(uri).spawn().map(|_| ()).map_err(|e| format!("Couldn't start {prog}: {e}"))
 }
 
 pub fn open_external(uri: &str) -> Result<String, String> {

@@ -117,6 +117,11 @@ impl BrowserWindow {
         win.set_title(if private { "Kestrel (Private)" } else { "Kestrel" });
         win.set_icon_name(Some("kestrel"));
         win.set_default_size(1280, 820);
+        if let Some(a) = crate::apps::current() {
+            win.set_title(&a.name);
+            let _ = win.set_icon_from_file(crate::apps::icon_path(&a.id));
+            win.set_default_size(1100, 760);
+        }
 
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
@@ -405,6 +410,11 @@ impl BrowserWindow {
         self.shield.set_visible(a.show_shield);
         self.star.set_visible(a.show_bookmark);
         self.downloads_btn.set_visible(a.show_downloads);
+        // Web apps: just the page.
+        if crate::apps::current().is_some() {
+            self.chrome.set_no_show_all(true);
+            self.chrome.hide();
+        }
     }
 
     /// Put the chrome bar (toolbar + progress) where the layout wants it:
@@ -728,7 +738,7 @@ impl BrowserWindow {
             if let Some(me) = w2.upgrade() {
                 let fs = ev.new_window_state().contains(gdk::WindowState::FULLSCREEN);
                 me.toolbar.set_visible(!fs || !me.fullscreen_page.get() && false);
-                me.notebook.set_show_tabs(!fs);
+                me.update_tabs_visibility();
                 if !fs {
                     me.toolbar.show();
                 }
@@ -801,7 +811,9 @@ impl BrowserWindow {
 
     fn update_tabs_visibility(&self) {
         let fs = self.win.window().is_some_and(|w| w.state().contains(gdk::WindowState::FULLSCREEN));
-        self.notebook.set_show_tabs(!fs);
+        // A web app shows tabs only when it has more than one (e.g. a sign-in pop-up).
+        let app = crate::apps::current().is_some();
+        self.notebook.set_show_tabs(!fs && (!app || self.tabs.borrow().len() > 1));
     }
 
     fn insert_position(&self, opener: Option<&Rc<Tab>>) -> Option<u32> {
@@ -872,6 +884,7 @@ impl BrowserWindow {
             self.place_chrome();
         }
         tab.release_view();
+        self.update_tabs_visibility();
         crate::session::mark_dirty();
     }
 
@@ -960,7 +973,12 @@ impl BrowserWindow {
             self.sync_url();
         }
         let title = tab.title();
-        self.win.set_title(&if self.private { format!("{title} — Kestrel (Private)") } else { format!("{title} — Kestrel") });
+        self.win.set_title(&match crate::apps::current() {
+            Some(a) if title.is_empty() => a.name.clone(),
+            Some(_) => title,
+            None if self.private => format!("{title} — Kestrel (Private)"),
+            None => format!("{title} — Kestrel"),
+        });
         let v = tab.view();
         self.back.set_sensitive(v.as_ref().is_some_and(|v| v.can_go_back()));
         self.fwd.set_sensitive(v.as_ref().is_some_and(|v| v.can_go_forward()));
@@ -1010,7 +1028,7 @@ impl BrowserWindow {
             self.win.fullscreen();
         } else {
             self.toolbar.show();
-            self.notebook.set_show_tabs(true);
+            self.update_tabs_visibility();
             self.win.unfullscreen();
         }
     }
@@ -1682,12 +1700,14 @@ impl BrowserWindow {
                 ("view-paged-symbolic", "Reader view", "reader", "Ctrl+Alt+R"),
                 ("document-print-symbolic", "Print…", "print", "Ctrl+P"),
                 ("document-save-as-symbolic", "Save page as…", "save", "Ctrl+S"),
+                ("view-app-grid-symbolic", "Install as app…", "install-app", ""),
             ],
             &[
                 ("document-open-recent-symbolic", "History", "history", "Ctrl+H"),
                 ("user-bookmarks-symbolic", "Bookmarks", "bookmarks", "Ctrl+Shift+O"),
                 ("folder-download-symbolic", "Downloads", "downloads", "Ctrl+J"),
                 ("dialog-password-symbolic", "Passwords", "passwords", ""),
+                ("application-x-executable-symbolic", "Web apps", "apps", ""),
             ],
             &[
                 ("preferences-desktop-appearance-symbolic", "Appearance", "appearance", ""),

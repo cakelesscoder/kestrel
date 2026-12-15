@@ -40,6 +40,9 @@ const LIST: &[Cmd] = &[
     Cmd { name: "settings", title: "Settings", keys: "" },
     Cmd { name: "appearance", title: "Appearance: themes, transparency, layout", keys: "" },
     Cmd { name: "import", title: "Import from Firefox: bookmarks, history, passwords, cookies", keys: "" },
+    Cmd { name: "install-app", title: "Install this site as an app", keys: "" },
+    Cmd { name: "apps", title: "Web apps you've installed", keys: "" },
+    Cmd { name: "open-in-browser", title: "Open this page in the browser (from a web app)", keys: "" },
     Cmd { name: "help", title: "Keyboard shortcuts", keys: "?" },
     Cmd { name: "hints", title: "Follow link (hints)", keys: "f" },
     Cmd { name: "hints-tab", title: "Open link in new tab (hints)", keys: "F" },
@@ -191,7 +194,17 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
             }
         }
         "bookmark" => win.bookmark_popover(),
-        "history" | "bookmarks" | "downloads" | "passwords" | "settings" | "appearance" | "import" | "help" | "about" => {
+        "install-app" => {
+            if let Some(t) = &tab {
+                crate::apps::install(win, t);
+            }
+        }
+        "open-in-browser" => {
+            if let Some(t) = &tab {
+                crate::apps::open_in_browser(&t.uri());
+            }
+        }
+        "history" | "bookmarks" | "downloads" | "passwords" | "settings" | "appearance" | "import" | "apps" | "help" | "about" => {
             win.open_in_new_tab(&format!("kestrel://{}", if name == "help" { "help" } else { name }), false, tab.as_ref())
         }
         "hints" => start_hints(win, "follow"),

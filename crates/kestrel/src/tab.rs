@@ -48,6 +48,8 @@ pub struct Tab {
     pub hinting: Cell<bool>,
     pub typed: Cell<bool>,
     pub settings_host: RefCell<String>,
+    /// The last main-frame navigation decided was a form post.
+    pub form_nav: Cell<bool>,
     pub upgraded: RefCell<Option<String>>,
     pub translated: Cell<bool>,
     pub reader: Cell<bool>,
@@ -140,6 +142,7 @@ impl Tab {
             hinting: Cell::new(false),
             typed: Cell::new(false),
             settings_host: RefCell::new(String::new()),
+            form_nav: Cell::new(false),
             upgraded: RefCell::new(None),
             translated: Cell::new(false),
             reader: Cell::new(false),
@@ -257,6 +260,13 @@ impl Tab {
     pub fn load(self: &Rc<Self>, uri: &str) {
         let view = self.ensure_view(None);
         *self.discarded.borrow_mut() = None;
+        // Per-site settings (user agent above all) must be in place before the request goes out.
+        let host = engine::host_of(uri);
+        if !host.is_empty() {
+            if let Some(ws) = webkit2gtk::WebViewExt::settings(&view) {
+                engine::set_user_agent(&ws, &host);
+            }
+        }
         view.load_uri(uri);
     }
 
@@ -531,6 +541,12 @@ impl Tab {
             let t = w.upgrade()?;
             let win = t.window()?;
             let uri = action.clone().request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+            if let Some(app) = crate::apps::current() {
+                if action.clone().navigation_type() == webkit2gtk::NavigationType::LinkClicked && !uri.is_empty() && !crate::apps::in_scope(app, &uri) {
+                    crate::apps::open_in_browser(&uri);
+                    return None;
+                }
+            }
             let new = win.new_tab_related(&t, &uri);
             new.view().map(|v| v.upcast::<gtk::Widget>())
         });
@@ -633,6 +649,24 @@ impl Tab {
     }
 
     /// Offer to open a WebGPU page in a browser that has it (once per page).
+/// Pages that won't run with Kestrel's privacy settings (claude.ai artifacts need third-party
+/// cookies and storage in their frame); offer a Chrome-family browser.
+    pub fn offer_chromium(self: &Rc<Self>, what: &str) {
+        if self.gpu_offered.replace(true) {
+            return;
+        }
+        let uri = self.uri();
+        match engine::chromium_browser() {
+            Some((prog, name)) => self.infobar(
+                &format!("{what} needs third-party cookies, which Kestrel blocks to stop tracking. Open it in {name}?"),
+                vec![(format!("Open in {name}"), true, Box::new(move || {
+                    let _ = engine::open_with(prog, &uri);
+                }))],
+            ),
+            None => self.infobar(&format!("{what} needs third-party cookies, which Kestrel blocks to stop tracking (Settings → Privacy)."), vec![]),
+        }
+    }
+
     pub fn offer_webgpu(self: &Rc<Self>) {
         if self.gpu_offered.replace(true) {
             return;
@@ -683,6 +717,16 @@ impl Tab {
         let uri = v.uri().map(|u| u.to_string()).unwrap_or_default();
         match ev {
             LoadEvent::Started => {
+                // The user agent follows the page's site (only the main frame gets here). WebKit
+                // already sent this request with the old one, so send it again if it changed.
+                if let Some(ws) = webkit2gtk::WebViewExt::settings(v) {
+                    let host = engine::host_of(&uri);
+                    if engine::set_user_agent(&ws, &host) && !self.form_nav.get() && uri.starts_with("http") {
+                        v.stop_loading();
+                        v.load_uri(&uri);
+                        return;
+                    }
+                }
                 self.clear_infobars_soft();
                 self.translated.set(false);
                 self.gpu_offered.set(false);
@@ -781,6 +825,14 @@ impl Tab {
                 let Some(nd) = decision.downcast_ref::<NavigationPolicyDecision>() else { return false };
                 let Some(mut action) = nd.navigation_action() else { return false };
                 let Some(uri) = action.request().and_then(|r| r.uri()).map(|u| u.to_string()) else { return false };
+                // Web app: links to other sites open in the browser.
+                if let Some(app) = crate::apps::current() {
+                    if action.navigation_type() == webkit2gtk::NavigationType::LinkClicked && !crate::apps::in_scope(app, &uri) {
+                        decision.ignore();
+                        crate::apps::open_in_browser(&uri);
+                        return true;
+                    }
+                }
                 // Middle-click / Ctrl+click: new tab in the background.
                 let button = action.mouse_button();
                 let mods = gtk::gdk::ModifierType::from_bits_truncate(action.modifiers());
@@ -852,7 +904,9 @@ impl Tab {
                 let host = engine::host_of(&uri);
                 if *self.settings_host.borrow() != host {
                     if let Some(ws) = webkit2gtk::WebViewExt::settings(v) {
-                        engine::apply_view_settings(&ws, &host);
+                        engine::apply_view_settings_except_ua(&ws, &host);
+                        // Form posts can't be re-sent: remember them for the user-agent check below.
+                        self.form_nav.set(matches!(action.navigation_type(), webkit2gtk::NavigationType::FormSubmitted | webkit2gtk::NavigationType::FormResubmitted));
                     }
                     *self.settings_host.borrow_mut() = host.clone();
                     if let Some(ucm) = self.ucm() {
@@ -1011,6 +1065,7 @@ impl Tab {
                 }
             }
             "needs-webgpu" => self.offer_webgpu(),
+            "needs-chromium" => self.offer_chromium(msg["what"].as_str().unwrap_or("This page")),
             _ => crate::features::page_message(self, msg),
         }
     }

@@ -1,5 +1,6 @@
 //! Kestrel: a light, private, keyboard-friendly browser on WebKitGTK.
 
+mod apps;
 mod blocker;
 mod browser;
 mod commands;
@@ -128,9 +129,31 @@ fn main() -> glib::ExitCode {
     if std::env::var_os("NO_AT_BRIDGE").is_none() && !a11y_bus_reachable() {
         unsafe { std::env::set_var("NO_AT_BRIDGE", "1") };
     }
-    glib::set_prgname(Some("kestrel"));
-    glib::set_application_name("Kestrel");
-    let app = gtk::Application::new(Some(theme::APP_ID), gio::ApplicationFlags::HANDLES_COMMAND_LINE);
+    // `kestrel --app <id>`: an installed web app, in its own process and profile.
+    let web_app = match args.iter().position(|a| a == "--app").and_then(|i| args.get(i + 1)) {
+        Some(id) => match apps::enter(id) {
+            Ok(a) => Some(a),
+            Err(e) => {
+                eprintln!("kestrel: {e}");
+                return glib::ExitCode::FAILURE;
+            }
+        },
+        None => None,
+    };
+    let app_id = match web_app {
+        Some(a) => {
+            glib::set_prgname(Some(&apps::wm_id(&a.id)));
+            glib::set_application_name(&a.name);
+            apps::gapp_id(&a.id)
+        }
+        None => {
+            glib::set_prgname(Some("kestrel"));
+            glib::set_application_name("Kestrel");
+            theme::APP_ID.to_string()
+        }
+    };
+    let app = gtk::Application::new(Some(&app_id), gio::ApplicationFlags::HANDLES_COMMAND_LINE);
+    app.add_main_option("app", glib::Char::from(b'a'), glib::OptionFlags::NONE, glib::OptionArg::String, "Run an installed web app", Some("ID"));
     app.add_main_option("private", glib::Char::from(b'p'), glib::OptionFlags::NONE, glib::OptionArg::None, "Open a private window", None);
     app.add_main_option("new-window", glib::Char::from(b'w'), glib::OptionFlags::NONE, glib::OptionArg::None, "Open a new window", None);
 
@@ -141,12 +164,30 @@ fn main() -> glib::ExitCode {
         theme::watch();
         blocker::init();
         app_actions(app);
+        if apps::current().is_some() {
+            discard_timer();
+            return;
+        }
         session::start_autosave();
         discard_timer();
         theme::on_change(internal::refresh_internal_pages);
     });
 
     app.connect_command_line(|app, cl| {
+        if let Some(a) = apps::current() {
+            // Launching an app that's already open just brings its window up.
+            match browser::windows().first() {
+                Some(w) => w.win.present(),
+                None => {
+                    apps::apply_seed_cookies();
+                    let w = browser::BrowserWindow::new(false);
+                    w.new_tab(&a.url, true);
+                    w.win.present();
+                }
+            }
+            app.activate();
+            return glib::ExitCode::SUCCESS;
+        }
         let opts = cl.options_dict();
         let private = opts.contains("private");
         let new_window = opts.contains("new-window");
@@ -200,6 +241,9 @@ fn main() -> glib::ExitCode {
     app.connect_activate(|_| {});
 
     app.connect_shutdown(|_| {
+        if apps::current().is_some() {
+            return;
+        }
         session::save_now();
     });
 

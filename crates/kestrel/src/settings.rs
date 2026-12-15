@@ -12,16 +12,50 @@ pub fn config_dir() -> PathBuf {
     d
 }
 
-pub fn data_dir() -> PathBuf {
+/// A web app (`kestrel --app <id>`) keeps its data and cache in its own folder; settings are
+/// shared with the browser (read-only in the app).
+static APP_DIRS: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
+
+pub fn use_app_dirs(data: PathBuf, cache: PathBuf) {
+    let _ = APP_DIRS.set((data, cache));
+}
+
+fn in_app() -> bool {
+    APP_DIRS.get().is_some()
+}
+
+/// The browser's own data folder, also from inside a web app.
+pub fn main_data_dir() -> PathBuf {
     let d = dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("kestrel");
     let _ = std::fs::create_dir_all(&d);
     d
 }
 
-pub fn cache_dir() -> PathBuf {
+/// The browser's own cache folder, also from inside a web app.
+pub fn main_cache_dir() -> PathBuf {
     let d = dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".")).join("kestrel");
     let _ = std::fs::create_dir_all(&d);
     d
+}
+
+pub fn data_dir() -> PathBuf {
+    match APP_DIRS.get() {
+        Some((d, _)) => {
+            let _ = std::fs::create_dir_all(d);
+            d.clone()
+        }
+        None => main_data_dir(),
+    }
+}
+
+pub fn cache_dir() -> PathBuf {
+    match APP_DIRS.get() {
+        Some((_, c)) => {
+            let _ = std::fs::create_dir_all(c);
+            c.clone()
+        }
+        None => main_cache_dir(),
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -184,6 +218,10 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
         let mut s = s.borrow_mut();
         f(&mut s);
         s.appearance.clamp();
+        // Web apps don't write the browser's settings (the browser may be changing them too).
+        if in_app() {
+            return;
+        }
         if let Ok(text) = serde_json::to_vec_pretty(&*s) {
             let tmp = path().with_extension("json.tmp");
             if std::fs::write(&tmp, text).is_ok() {

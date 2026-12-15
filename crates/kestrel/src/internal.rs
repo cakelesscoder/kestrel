@@ -38,6 +38,7 @@ fn page(name: &str) -> Option<(&'static str, &'static str)> {
         "appearance" => ("Appearance", include_str!("pages/appearance.html")),
         "passwords" => ("Passwords", include_str!("pages/passwords.html")),
         "import" => ("Import", include_str!("pages/import.html")),
+        "apps" => ("Web apps", include_str!("pages/apps.html")),
         "help" => ("Keyboard shortcuts", include_str!("pages/help.html")),
         "source" => ("Source", include_str!("pages/source.html")),
         _ => return None,
@@ -297,6 +298,9 @@ pub fn handle_message(tab: &Rc<Tab>, msg: &Value) {
             engine::set_feature(&s("id"), p["enabled"].as_bool().unwrap_or(false));
             Ok(Value::Null)
         }
+        "apps.list" => Ok(crate::apps::list_json()),
+        "apps.open" => crate::apps::launch(&s("id")).map(|_| Value::Null),
+        "apps.remove" => crate::apps::remove(&s("id")).map(|_| Value::Null),
         "import.profiles" => {
             crate::features::background(
                 || crate::import::profiles().iter().map(crate::import::summary).collect::<Vec<_>>(),

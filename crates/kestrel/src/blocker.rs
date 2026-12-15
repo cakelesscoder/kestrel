@@ -237,12 +237,13 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     STATE.with(|s| f(&mut s.borrow_mut()))
 }
 
+// Web apps use the browser's lists and compiled filters (and leave updating them to it).
 fn lists_dir() -> PathBuf {
-    crate::settings::cache_dir().join("lists")
+    crate::settings::main_cache_dir().join("lists")
 }
 
 fn filters_dir() -> PathBuf {
-    crate::settings::data_dir().join("filters")
+    crate::settings::main_data_dir().join("filters")
 }
 
 fn adblock_on() -> bool {
@@ -371,6 +372,9 @@ fn next_compile() {
 /// Queue compiles for lists whose compiled filter is missing or older than the download, and
 /// drop filters for list parts that no longer exist.
 fn reconcile_filters() {
+    if crate::apps::current().is_some() {
+        return;
+    }
     let (jobs, stale): (Vec<CompileJob>, Vec<String>) = with(|s| {
         let wanted: HashSet<&str> = s.lists.iter().map(|l| l.id.as_str()).collect();
         let jobs = s
@@ -425,6 +429,9 @@ fn apply_report(r: Report) {
 }
 
 fn spawn_update(force: bool) {
+    if crate::apps::current().is_some() {
+        return;
+    }
     let busy = with(|s| {
         if s.updating {
             s.pending_force |= force;

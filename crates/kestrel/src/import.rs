@@ -201,15 +201,16 @@ pub fn history(p: &Profile) -> Result<usize, String> {
 // ---------- cookies ----------
 
 /// Rows read on any thread; handed to WebKit's cookie manager on the main thread.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CookieRow {
-    name: String,
-    value: String,
-    host: String,
-    path: String,
-    expiry: i64,
-    secure: bool,
-    http_only: bool,
-    same_site: i64,
+    pub name: String,
+    pub value: String,
+    pub host: String,
+    pub path: String,
+    pub expiry: i64,
+    pub secure: bool,
+    pub http_only: bool,
+    pub same_site: i64,
 }
 
 pub fn read_cookies(p: &Profile) -> Result<Vec<CookieRow>, String> {
