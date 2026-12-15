@@ -272,6 +272,7 @@ pub fn handle_message(tab: &Rc<Tab>, msg: &Value) {
         }
         "site.delete" => {
             db::site_set(&s("host"), &s("key"), None);
+            crate::dark::site_key_changed(&s("key"));
             Ok(Value::Null)
         }
         "blur.set" => {
@@ -374,8 +375,11 @@ fn run_import(p: Value, reply: Reply) {
 /// Re-apply whatever a settings change affects.
 pub fn settings_changed(key: &str) {
     match key {
-        "appearance" | "prefer_dark_pages" => {
+        "appearance" | "prefer_dark_pages" | "dark_mode" => {
             theme::apply();
+            if key == "dark_mode" {
+                crate::dark::refresh();
+            }
             refresh_internal_pages();
             for w in browser::windows() {
                 w.apply_layout();

@@ -303,7 +303,8 @@ fn with_features<T>(f: impl FnOnce(&[(*mut ffi::Feature, String)]) -> T) -> T {
 /// Apply the user's feature switches (e.g. WebGPU) to a view's settings.
 /// Web platform features Safari ships but the GTK port leaves off: origin-private file
 /// system, storage estimates/persistence. Web apps and games rely on them.
-const DEFAULT_ON: &[&str] = &["FileSystem", "AccessHandle", "FileSystemWritableStream", "StorageAPI", "StorageAPIEstimate"];
+/// ColorFilter (`-apple-color-filter`, as in Safari) is what dark mode uses.
+const DEFAULT_ON: &[&str] = &["FileSystem", "AccessHandle", "FileSystemWritableStream", "StorageAPI", "StorageAPIEstimate", "ColorFilter"];
 
 pub fn apply_features(ws: &WkSettings) {
     let mut wanted = settings::get().features;

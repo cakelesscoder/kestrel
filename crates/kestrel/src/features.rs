@@ -1,5 +1,5 @@
 //! Per-tab features: password manager (Secret Service via kestrel-vault), on-device
-//! translation (kestrel-translate), reader view (Readability.js) and forced dark pages.
+//! translation (kestrel-translate), and reader view (Readability.js).
 
 use crate::tab::{Tab, js_str};
 use crate::{db, engine, settings};
@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 #[allow(unused_imports)]
 use crate::wk::*;
-use webkit2gtk::{UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime, UserStyleLevel, UserStyleSheet, WebView};
+use webkit2gtk::{UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime, WebView};
 
 const READABILITY: &str = include_str!("js/Readability.js");
 const TRANSLATE_JS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../kestrel-translate/js/translate.js"));
@@ -90,37 +90,6 @@ pub fn attach(tab: &Rc<Tab>, _view: &WebView, ucm: &UserContentManager) {
 pub fn page_message(tab: &Rc<Tab>, msg: &Value) {
     if msg["t"] == "translate-more" {
         translate_pending(tab);
-    }
-}
-
-/// After a page commits: forced-dark stylesheet per site.
-pub fn on_committed(tab: &Rc<Tab>, host: &str) {
-    let Some(ucm) = tab.ucm() else { return };
-    ucm.remove_all_style_sheets();
-    if !host.is_empty() && db::site_get(host, "dark").as_deref() == Some("1") {
-        ucm.add_style_sheet(&dark_sheet());
-    }
-}
-
-fn dark_sheet() -> UserStyleSheet {
-    let css = "html{filter:invert(.9) hue-rotate(180deg)!important;background:#fff!important}\
-               img,video,picture,canvas,iframe,embed,object,svg image,[style*='background-image']{filter:invert(1) hue-rotate(180deg)!important}";
-    UserStyleSheet::new(css, UserContentInjectedFrames::TopFrame, UserStyleLevel::User, &[], &[])
-}
-
-pub fn toggle_dark(tab: &Rc<Tab>) {
-    let host = tab.host();
-    let Some(ucm) = tab.ucm() else { return };
-    let on = db::site_get(&host, "dark").as_deref() != Some("1");
-    if !tab.private && !host.is_empty() {
-        db::site_set(&host, "dark", if on { Some("1") } else { None });
-    }
-    ucm.remove_all_style_sheets();
-    if on {
-        ucm.add_style_sheet(&dark_sheet());
-    }
-    if let Some(w) = tab.window() {
-        w.toast(if on { "Forced dark colours on this site" } else { "Page colours restored" });
     }
 }
 

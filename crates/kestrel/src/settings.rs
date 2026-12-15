@@ -87,6 +87,8 @@ pub struct Settings {
     pub blur_strength: u8,
     /// Ask websites for their dark style (prefers-color-scheme).
     pub prefer_dark_pages: bool,
+    /// Dark mode for every site (Dark Reader-style); sites can override it.
+    pub dark_mode: bool,
     pub default_zoom: f64,
     pub smooth_scrolling: bool,
 
@@ -161,6 +163,7 @@ impl Default for Settings {
             blur: "off".into(),
             blur_strength: 3,
             prefer_dark_pages: true,
+            dark_mode: false,
             default_zoom: 1.0,
             smooth_scrolling: true,
             adblock: true,

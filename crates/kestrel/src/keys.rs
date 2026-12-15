@@ -103,6 +103,10 @@ pub fn handle(win: &Rc<BrowserWindow>, ev: &gdk::EventKey) -> bool {
         run(win, "reader");
         return true;
     }
+    if ctrl && alt && lower == k::p {
+        run(win, "pip");
+        return true;
+    }
     if alt && !ctrl {
         match key {
             k::Left => {

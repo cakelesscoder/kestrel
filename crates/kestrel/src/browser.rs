@@ -1536,6 +1536,7 @@ impl BrowserWindow {
             row.pack_start(&l, true, true, 0);
             row.pack_end(&combo, false, false, 0);
             bx.pack_start(&row, false, false, 0);
+            bx.pack_start(&crate::dark::site_row(&host, self.private), false, false, 0);
 
             // Permissions this site has
             let perms: Vec<(String, String)> = db::site_all()
@@ -1886,6 +1887,12 @@ pub fn context_menu(tab: &Rc<Tab>, menu: &ContextMenu, hit: &HitTestResult) {
             if let Some(i) = mk("Open image in new tab", "open-tab", &img) {
                 menu.append(&i);
             }
+        }
+    }
+    if hit.context_is_media() && !hit.context_is_image() {
+        let src = hit.media_uri().map(|u| u.to_string()).unwrap_or_default();
+        if let Some(i) = mk("Picture-in-picture", "cmd", &format!("pip {src}")) {
+            menu.append(&i);
         }
     }
     if hit.context_is_selection() {
