@@ -7,7 +7,7 @@ use std::cell::RefCell;
 #[allow(unused_imports)]
 use crate::wk::*;
 use webkit2gtk::{
-    AutoplayPolicy, CacheModel, CookieAcceptPolicy, CookiePersistentStorage, HardwareAccelerationPolicy, Settings as WkSettings,
+    AutoplayPolicy, CacheModel, MemoryPressureSettings, CookieAcceptPolicy, CookiePersistentStorage, HardwareAccelerationPolicy, Settings as WkSettings,
     UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime, WebContext, WebsiteDataManager,
     WebsitePolicies,
 };
@@ -61,19 +61,41 @@ pub fn context(private: bool) -> WebContext {
     })
 }
 
+/// Make WebKit give memory back early: each web process (and the network process) starts
+/// trimming caches at 512 MB and trims hard at 768 MB, instead of WebKit's default of up to
+/// 3 GB each. Never kills a page (kill threshold off); the tab-unload timer does the rest.
+fn memory_pressure() -> MemoryPressureSettings {
+    let mut m = MemoryPressureSettings::new();
+    m.set_memory_limit(1024);
+    // Strict first: WebKit rejects a conservative threshold at or above the current strict one.
+    m.set_strict_threshold(0.75);
+    m.set_conservative_threshold(0.5);
+    m.set_poll_interval(10.0);
+    m
+}
+
+/// The network process takes its settings once, before the first data manager exists.
+fn init_network_memory() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| WebsiteDataManager::set_memory_pressure_settings(&mut memory_pressure()));
+}
+
 fn make_context(private: bool) -> WebContext {
+    init_network_memory();
     if private {
-        return WebContext::new_ephemeral();
+        let dm = WebsiteDataManager::new_ephemeral();
+        return WebContext::builder().website_data_manager(&dm).memory_pressure_settings(&memory_pressure()).build();
     }
     make_persistent(&settings::data_dir().join("web"), &settings::cache_dir().join("web"), &settings::cache_dir().join("icons"))
 }
 
 fn make_persistent(data: &std::path::Path, cache: &std::path::Path, icons: &std::path::Path) -> WebContext {
+    init_network_memory();
     let dm = WebsiteDataManager::builder()
         .base_data_directory(data.to_string_lossy().as_ref())
         .base_cache_directory(cache.to_string_lossy().as_ref())
         .build();
-    let ctx = WebContext::builder().website_data_manager(&dm).build();
+    let ctx = WebContext::builder().website_data_manager(&dm).memory_pressure_settings(&memory_pressure()).build();
     if let Some(cm) = dm.cookie_manager() {
         cm.set_persistent_storage(data.join("cookies.sqlite").to_string_lossy().as_ref(), CookiePersistentStorage::Sqlite);
     }
@@ -83,7 +105,8 @@ fn make_persistent(data: &std::path::Path, cache: &std::path::Path, icons: &std:
 
 fn configure(ctx: &WebContext) {
     let s = settings::get();
-    ctx.set_cache_model(CacheModel::WebBrowser);
+    // Smaller in-memory caches than WebBrowser; back/forward still works, just reloads.
+    ctx.set_cache_model(CacheModel::DocumentBrowser);
     apply_context_settings(ctx);
     ctx.set_spell_checking_enabled(s.spellcheck);
     crate::internal::register(ctx);
