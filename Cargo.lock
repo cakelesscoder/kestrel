@@ -1278,6 +1278,7 @@ dependencies = [
  "sha1",
  "sha2 0.11.3",
  "soup3",
+ "ureq 3.6.0",
  "url",
  "webkit2gtk",
  "webkit2gtk-sys",

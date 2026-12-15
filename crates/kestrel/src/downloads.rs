@@ -49,6 +49,9 @@ fn sanitize(name: &str) -> String {
 }
 
 pub fn started(dl: &Download) {
+    if crate::pdf::claim(dl) {
+        return;
+    }
     let url = dl.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
     let private = dl.web_view().is_some_and(|v| v.is_ephemeral());
     let id = if private { -(LIVE.with(|l| l.borrow().len() as i64) + 1) } else { db::download_add(&url, "") };

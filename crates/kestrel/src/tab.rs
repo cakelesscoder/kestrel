@@ -214,7 +214,9 @@ impl Tab {
         if let Some(d) = self.discarded.borrow().as_ref() {
             return d.uri.clone();
         }
-        self.view().and_then(|v| v.uri()).map(|u| u.to_string()).unwrap_or_default()
+        let u = self.view().and_then(|v| v.uri()).map(|u| u.to_string()).unwrap_or_default();
+        // The PDF viewer stands for the PDF's own address.
+        crate::pdf::original_of(&u).unwrap_or(u)
     }
 
     pub fn title(&self) -> String {
@@ -638,8 +640,14 @@ impl Tab {
             let Ok(msg) = serde_json::from_str::<serde_json::Value>(&json) else { return };
             // Only kestrel:// pages may use this channel — except the HTTPS-only error page's
             // button, which may only allow the exact address that was just upgraded.
-            let internal = v.uri().is_some_and(|u| u.starts_with("kestrel:"));
+            // Not the PDF viewer: it shows untrusted documents.
+            let internal = v.uri().is_some_and(|u| u.starts_with("kestrel:") && !crate::pdf::is_viewer(&u));
             let allow_http = msg["cmd"] == "allow-http" && t.upgraded.borrow().as_deref() == msg["url"].as_str();
+            // The PDF viewer may only ask to save the PDF it shows.
+            if msg["cmd"] == "pdf-save" && v.uri().is_some_and(|u| crate::pdf::is_viewer(&u)) {
+                crate::pdf::save(&t, &msg);
+                return;
+            }
             if !internal && !allow_http {
                 return;
             }
@@ -927,6 +935,9 @@ impl Tab {
                     .and_then(|r| r.http_headers())
                     .and_then(|h| h.one("Content-Disposition"))
                     .is_some_and(|cd| cd.trim_start().to_ascii_lowercase().starts_with("attachment"));
+                if crate::pdf::intercept(self, v, rd, attachment) {
+                    return true;
+                }
                 if (!rd.is_mime_type_supported() || attachment) && rd.is_main_frame_main_resource() {
                     decision.download();
                     return true;

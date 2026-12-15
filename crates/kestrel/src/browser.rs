@@ -885,6 +885,7 @@ impl BrowserWindow {
         }
         tab.release_view();
         self.update_tabs_visibility();
+        crate::pdf::tab_closed(tab.id);
         crate::session::mark_dirty();
     }
 
@@ -1701,6 +1702,7 @@ impl BrowserWindow {
                 ("document-print-symbolic", "Print…", "print", "Ctrl+P"),
                 ("document-save-as-symbolic", "Save page as…", "save", "Ctrl+S"),
                 ("view-app-grid-symbolic", "Install as app…", "install-app", ""),
+                ("camera-photo-symbolic", "Screenshot…", "screenshot", "Ctrl+Shift+S"),
             ],
             &[
                 ("document-open-recent-symbolic", "History", "history", "Ctrl+H"),
