@@ -3,6 +3,7 @@
 mod blocker;
 mod browser;
 mod commands;
+mod dark;
 mod db;
 mod downloads;
 mod engine;
@@ -10,6 +11,7 @@ mod features;
 mod import;
 mod internal;
 mod keys;
+mod pip;
 mod session;
 mod settings;
 mod tab;

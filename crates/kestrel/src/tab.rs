@@ -234,6 +234,7 @@ impl Tab {
             return v;
         }
         let ucm = engine::content_manager();
+        crate::dark::attach(&ucm, self.private);
         let host = String::new();
         let ctx = engine::context(self.private);
         let mut b = WebView::builder().user_content_manager(&ucm).settings(&engine::view_settings(&host)).website_policies(&engine::website_policies(&host));
@@ -706,7 +707,7 @@ impl Tab {
                 self.insert.set(false);
                 self.hinting.set(false);
                 self.show_badge();
-                crate::features::on_committed(self, &host);
+                crate::dark::on_committed(self, v, &uri);
                 let passthrough = db::site_get(&host, "passthrough").is_some_and(|v| v == "1");
                 self.passthrough.set(passthrough);
             }

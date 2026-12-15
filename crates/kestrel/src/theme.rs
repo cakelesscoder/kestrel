@@ -600,7 +600,7 @@ pub fn apply() {
         }
     });
     if let Some(gs) = gtk::Settings::default() {
-        gs.set_gtk_application_prefer_dark_theme(p.is_dark() || s.prefer_dark_pages);
+        gs.set_gtk_application_prefer_dark_theme(p.is_dark() || s.prefer_dark_pages || s.dark_mode);
         // Font size for the chrome follows the desktop font times Kestrel's scale (set in CSS).
     }
     LISTENERS.with(|l| l.borrow().iter().for_each(|f| f()));

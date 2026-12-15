@@ -31,7 +31,8 @@ const LIST: &[Cmd] = &[
     Cmd { name: "find", title: "Find in page", keys: "Ctrl+F  /" },
     Cmd { name: "translate", title: "Translate page", keys: "Ctrl+Shift+L" },
     Cmd { name: "reader", title: "Reader view", keys: "Ctrl+Alt+R" },
-    Cmd { name: "dark", title: "Force dark colours on this page", keys: "" },
+    Cmd { name: "dark", title: "Dark mode on this site (on / off)", keys: "" },
+    Cmd { name: "pip", title: "Picture-in-picture (pop the video out)", keys: "Ctrl+Alt+P" },
     Cmd { name: "bookmark", title: "Bookmark this page", keys: "Ctrl+D  m" },
     Cmd { name: "history", title: "History", keys: "Ctrl+H" },
     Cmd { name: "bookmarks", title: "Bookmarks", keys: "Ctrl+Shift+O" },
@@ -187,7 +188,12 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
         }
         "dark" => {
             if let Some(t) = tab {
-                crate::features::toggle_dark(&t);
+                crate::dark::toggle(&t);
+            }
+        }
+        "pip" => {
+            if let Some(t) = tab {
+                crate::pip::toggle(&t, arg);
             }
         }
         "bookmark" => win.bookmark_popover(),
