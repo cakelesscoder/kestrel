@@ -299,7 +299,9 @@ impl BrowserWindow {
         }
         // Test hook: KESTREL_DEBUG_CMDS="5:set appearance.single_row true|9:shot" runs commands at times.
         if let Ok(spec) = std::env::var("KESTREL_DEBUG_CMDS") {
-            for item in spec.split('|') {
+            // One command per line, or '|'-separated on a single line.
+            let items: Vec<&str> = if spec.contains('\n') { spec.lines().collect() } else { spec.split('|').collect() };
+            for item in items {
                 let Some((t, cmd)) = item.split_once(':') else { continue };
                 let (Ok(t), cmd) = (t.trim().parse::<f64>(), cmd.to_string()) else { continue };
                 let b2 = Rc::downgrade(&bw);

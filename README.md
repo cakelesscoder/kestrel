@@ -51,8 +51,10 @@ ready for daily use.
   never sent anywhere. ~40 MB model per language pair, downloaded once; new content on
   translated pages is translated as it appears. Optional LibreTranslate server for pairs
   without a model.
-- Bookmarks with folders and keywords; import from Firefox/LibreWolf/Zen/Chromium/Chrome/
-  Brave/Vivaldi or HTML; history with search; downloads page with live progress.
+- Import from Firefox, LibreWolf, Zen, Floorp or Waterfox (`kestrel://import`): bookmarks
+  with folders and keywords, history, saved passwords (decrypted locally from key4.db, then
+  stored in the system keyring; primary password supported) and cookies, so you stay signed in.
+- Bookmarks with folders and keywords; bookmark import from Chromium/Chrome/Brave/Vivaldi or HTML; history with search; downloads page with live progress.
 
 **Look** (`kestrel://appearance`)
 - Themes are five colours: background, panels, text and two
@@ -84,23 +86,30 @@ ready for daily use.
 
 ## Compared with Firefox 161
 
-Same laptop (i5-1145G7, 8 GB), fresh profiles, warm launches, PSS summed over every process.
+Same laptop (i5-1145G7, 8 GB), fresh profiles, PSS summed over every process, 15 Dec 2026.
+Both browsers were driven the same way (Kestrel's test hook, Firefox via Marionette) with the
+same in-page probe; windows full width.
 
 | | Kestrel | Firefox |
 |---|---|---|
-| Launch to window | 0.3–0.45 s | 0.7–1.0 s |
-| Memory, one new tab | ~290 MB | ~670 MB |
-| Memory, 5 real sites loaded¹ | ~1.0 GB | ~1.1 GB |
-| Same 5 sites after background tabs unload | **~260 MB** | ~1.1 GB (unloads only under memory pressure) |
-| Speedometer 3.1 | 13.0 ± 0.7 (14.4 with blocker off) | **19.7 ± 0.7** |
+| Launch to window (5 launches) | **0.36–0.62 s** | 0.87–1.19 s |
+| Memory, one new tab | **270 MB** | 653 MB |
+| Memory, 5 real sites loaded¹ | **1.03 GB** | 1.29 GB |
+| Same 5 sites after background tabs unload | **~260 MB** | unchanged (unloads only under memory pressure) |
+| Speedometer 3.1 (2 runs) | 13.0, 12.8 | **19.5, 18.6** |
+| JetStream 2.2 | **222** | 174 |
+| MotionMark 1.3.1 (graphics) | 1314 ± 4% | 1290 ± 3% (tie) |
+| Page load, median of 6 sites × 2 cold runs² | first paint **1.25 s**, load event 3.0 s | first paint 1.77 s, load event **2.5 s** |
 | adblock-tester.com, default install | **100/100** | — (no ad blocker built in) |
-| Program size | 12 MB (+ ~130 MB WebKitGTK, shared with Tauri apps) | ~307 MB |
+| Program size | 24 MB (+ ~130 MB WebKitGTK, shared) | ~307 MB |
 
-¹ Wikipedia, GitHub, YouTube, the Guardian, Hacker News. Once pages are loaded, the pages
-dominate memory in any browser.
+¹ Wikipedia, GitHub, YouTube, the Guardian, Hacker News. ² Wikipedia, the Guardian, GitHub,
+Hacker News, BBC News, MDN; each load in a freshly started browser, so network noise is
+large (one Firefox load event took 51 s on the Guardian waiting on ad requests).
 
-Firefox's JavaScript engine is faster on Speedometer; Kestrel wins on memory, startup and
-blocking.
+Firefox's SpiderMonkey wins the DOM/framework-heavy Speedometer; JavaScriptCore wins the
+compute-heavy JetStream; graphics are level. Kestrel starts in half the time and uses well
+under half the memory at idle.
 
 ## Build & install
 
