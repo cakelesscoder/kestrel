@@ -59,6 +59,7 @@ pub fn handle(win: &Rc<BrowserWindow>, ev: &gdk::EventKey) -> bool {
             (k::r, true) => Some("reload-hard"),
             (k::p, false) => Some("print"),
             (k::s, false) => Some("save"),
+            (k::s, true) => Some("screenshot"),
             (k::q, false) => Some("quit"),
             (k::v, false) if tab.as_ref().is_some_and(|t| t.passthrough.get()) => Some("passthrough"),
             (k::plus, _) | (k::equal, _) | (k::KP_Add, _) => Some("zoom-in"),

@@ -36,6 +36,8 @@ pub struct Settings {
     pub search_engines: BTreeMap<String, String>,
     pub download_dir: String,
     pub ask_download_location: bool,
+    /// Show PDFs in a tab (PDF.js) instead of downloading them.
+    pub open_pdfs: bool,
 
     // Tabs & keys
     /// Single-key commands (qutebrowser-style) when not typing in a page.
@@ -117,6 +119,7 @@ impl Default for Settings {
             search_engines: engines,
             download_dir,
             ask_download_location: false,
+            open_pdfs: true,
             vim_keys: true,
             discard_after_min: 30,
             hint_chars: "asdfghjkl".into(),

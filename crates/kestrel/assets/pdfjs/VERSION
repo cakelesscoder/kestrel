@@ -1,0 +1,6 @@
+Mozilla PDF.js v6.5.438, generic viewer (pdfjs-6.5.438-dist.zip from
+https://github.com/mozilla/pdf.js/releases/tag/v6.5.438). Licence: Apache-2.0 (see LICENSE);
+fonts, cmaps and wasm decoders carry their own licences (LICENSE_* files beside them).
+Trimmed: source maps, debugger, sample PDF, scripting sandbox (pdf.sandbox.mjs, quickjs),
+all locales except en-US. Files are otherwise unmodified; Kestrel's glue lives in
+src/pdf.rs and src/pages/pdf-viewer.js.

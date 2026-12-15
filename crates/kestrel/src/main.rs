@@ -10,6 +10,8 @@ mod features;
 mod import;
 mod internal;
 mod keys;
+mod pdf;
+mod screenshot;
 mod session;
 mod settings;
 mod tab;
@@ -137,6 +139,7 @@ fn main() -> glib::ExitCode {
     app.connect_startup(|app| {
         browser::set_app(app);
         db::open();
+        pdf::cleanup();
         theme::apply();
         theme::watch();
         blocker::init();
@@ -201,6 +204,7 @@ fn main() -> glib::ExitCode {
 
     app.connect_shutdown(|_| {
         session::save_now();
+        pdf::cleanup();
     });
 
     app.run()

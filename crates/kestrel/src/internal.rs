@@ -84,6 +84,10 @@ fn serve(req: &URISchemeRequest) {
         req.finish_error(&mut e);
         return;
     }
+    if name == "pdf" {
+        crate::pdf::serve(req, &uri);
+        return;
+    }
     if name == "favicon" {
         // kestrel://favicon?u=<page url> → that page's icon from WebKit's favicon database.
         let page_url = url::Url::parse(&uri).ok().and_then(|u| u.query_pairs().find(|(k, _)| k == "u").map(|(_, v)| v.into_owned())).unwrap_or_default();

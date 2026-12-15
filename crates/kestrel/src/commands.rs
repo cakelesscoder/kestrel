@@ -61,6 +61,9 @@ const LIST: &[Cmd] = &[
     Cmd { name: "view-source", title: "View page source", keys: "gf" },
     Cmd { name: "print", title: "Print", keys: "Ctrl+P" },
     Cmd { name: "save", title: "Save page", keys: "Ctrl+S" },
+    Cmd { name: "screenshot", title: "Screenshot…", keys: "Ctrl+Shift+S" },
+    Cmd { name: "screenshot-visible", title: "Screenshot of the visible area", keys: "" },
+    Cmd { name: "screenshot-page", title: "Screenshot of the whole page", keys: "" },
     Cmd { name: "next-page", title: "Next page (rel=next)", keys: "]]" },
     Cmd { name: "prev-page", title: "Previous page (rel=prev)", keys: "[[" },
     Cmd { name: "up", title: "Go up one directory in the URL", keys: "gu" },
@@ -102,6 +105,9 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
     let (name, arg) = line.split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((line, ""));
     let tab = win.current();
     let view = tab.as_ref().and_then(|t| t.view());
+    if tab.as_ref().is_some_and(|t| crate::pdf::command(t, name)) {
+        return;
+    }
     match name {
         "open" | "o" => win.navigate_input(arg, false),
         "tabopen" | "t" | "O" => {
@@ -318,6 +324,8 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
                 std::mem::forget(dialog);
             }
         }
+        "screenshot" => crate::screenshot::choose(win),
+        "screenshot-visible" | "screenshot-page" => crate::screenshot::take(win, name == "screenshot-page"),
         "next-page" | "prev-page" => {
             if let Some(t) = tab {
                 let rel = if name == "next-page" { "next" } else { "prev" };
