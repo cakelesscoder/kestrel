@@ -545,8 +545,12 @@ popover.downloads-panel .dl-row {{ padding: 4px 4px 4px 8px; border-radius: {rs}
 popover.downloads-panel .dl-row:hover {{ background: {hover}; }}
 popover.downloads-panel .dl-row > button:hover {{ background: transparent; }}
 popover.downloads-panel .dl-row > button:disabled label {{ color: {fg}; }}
-popover.downloads-panel progressbar.dl-progress trough {{ min-height: 4px; background: {s1}; border: none; border-radius: 2px; }}
+popover.downloads-panel progressbar.dl-progress trough {{ min-height: 4px; background: {border}; border: none; border-radius: 2px; }}
 popover.downloads-panel progressbar.dl-progress progress {{ min-height: 4px; background-image: linear-gradient(to right, {accent}, {accent2}); border: none; border-radius: 2px; }}
+popover.downloads-panel .dl-dead image {{ opacity: .6; }}
+.kestrel .toolbar .dl-mini {{ background: {border}; border-radius: 2px; }}
+.kestrel .toolbar .dl-mini.dl-mini-fill {{ background-image: linear-gradient(to right, {accent}, {accent2}); border-radius: 2px; }}
+.kestrel .toolbar button.dl-attention {{ color: {accent}; background: {accent_soft}; }}
 popover.kmenu button {{ border-radius: {rs}px; padding: 6px 10px; min-height: 0; }}
 popover.kmenu .kmenu-quick button {{ padding: 8px 2px 6px; background: {s1}; }}
 popover.kmenu .kmenu-quick button:hover {{ background: {hover}; }}
