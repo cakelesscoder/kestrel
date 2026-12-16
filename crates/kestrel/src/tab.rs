@@ -470,6 +470,7 @@ impl Tab {
         }
     }
 
+    #[allow(dead_code)]
     pub fn clear_infobars(&self) {
         for c in self.infobars.children() {
             unsafe { c.destroy() };

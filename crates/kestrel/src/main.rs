@@ -22,6 +22,7 @@ mod session;
 mod settings;
 mod tab;
 mod theme;
+mod translate;
 mod wk;
 
 use gtk::gio;

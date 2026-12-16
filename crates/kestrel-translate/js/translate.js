@@ -181,7 +181,16 @@
             const r = document.createRange();
             r.setStartBefore(s.top[0]);
             r.setEndAfter(s.top[s.top.length - 1]);
-            rect = r.getBoundingClientRect();
+            // Union of the visible boxes only: screen-reader text parked at
+            // top:-99999px would otherwise stretch the box over the viewport.
+            let top = Infinity, bottom = -Infinity, width = 0;
+            for (const b of r.getClientRects()) {
+              if (b.width === 0 || b.height === 0 || b.bottom < -5000 || b.right < -5000) continue;
+              top = Math.min(top, b.top);
+              bottom = Math.max(bottom, b.bottom);
+              width = Math.max(width, b.width);
+            }
+            rect = width ? { top, bottom, width, height: bottom - top } : null;
           }
         } else if (s.kind === "attr") {
           rect = visible(s.el) ? s.el.getBoundingClientRect() : null;
@@ -264,16 +273,55 @@
         dst.appendChild(el);
       }
     };
-    conv(parse(html), out);
+    conv(keepEmptyInPlace(seg, parse(html)), out);
     return out;
   }
 
-  function replaceTop(seg, nodes) {
+  // The model sometimes moves an element that has no text (an icon <span>, an <input>)
+  // out of the element it was in, e.g. <label><span icon></span>Text</label> comes back as
+  // <span icon></span><label>Text</label>. Put such elements back in their original
+  // parent: pages style and hide things by that nesting (icon-only buttons, labels).
+  function keepEmptyInPlace(seg, frag) {
+    const index = new Map(seg.els.map((r, i) => [r && r.el, i]));
+    const origParent = (i) => {
+      for (let p = seg.els[i].el.parentElement; p && p !== seg.parent; p = p.parentElement) {
+        if (index.has(p)) return index.get(p);
+      }
+      return -1;
+    };
+    const byKt = new Map();
+    for (const n of frag.querySelectorAll("[data-kt]")) byKt.set(n.getAttribute("data-kt"), n);
+    for (const [k, n] of byKt) {
+      const i = +k;
+      if (!seg.els[i] || n.textContent.trim() !== "" || seg.els[i].el.textContent.trim() !== "") continue;
+      const want = origParent(i);
+      const at = n.parentElement && n.parentElement.hasAttribute("data-kt") ? +n.parentElement.getAttribute("data-kt") : -1;
+      if (want === at) continue;
+      if (want === -1) {
+        // Belongs at the top: put it before the top-level element it ended up in.
+        let top = n;
+        while (top.parentNode && top.parentNode !== frag) top = top.parentNode;
+        if (top !== n) frag.insertBefore(n, top);
+      } else {
+        const p = byKt.get(String(want));
+        if (p && !n.contains(p)) p.insertBefore(n, p.firstChild);
+      }
+    }
+    return frag;
+  }
+
+  // Put a marker where the segment's content starts (null if the page removed it).
+  function markTop(seg) {
     const live = seg.current.filter((n) => n.parentNode === seg.parent);
-    if (!live.length) return false;
+    if (!live.length) return null;
     const marker = document.createTextNode("");
     seg.parent.insertBefore(marker, live[0]);
-    for (const n of live) if (n.parentNode === seg.parent) seg.parent.removeChild(n);
+    return marker;
+  }
+
+  function replaceTop(seg, nodes, marker = markTop(seg)) {
+    if (!marker) return false;
+    for (const n of seg.current) if (n.parentNode === seg.parent) seg.parent.removeChild(n);
     const list = Array.isArray(nodes) ? nodes : Array.from(nodes.childNodes);
     for (const n of list) seg.parent.insertBefore(n, marker);
     marker.remove();
@@ -291,9 +339,12 @@
       return true;
     }
     // Stale: the page replaced this content since collect().
-    if (!seg.current.some((n) => n.parentNode === seg.parent)) return false;
+    const marker = markTop(seg);
+    if (!marker) return false;
+    // Mark the spot first: build() moves re-used elements out of the page, so a
+    // segment that is a single element (<h1><span>Title</span></h1>) would look gone.
     const frag = build(seg, html);
-    const ok = replaceTop(seg, frag);
+    const ok = replaceTop(seg, frag, marker);
     if (ok) seg.applied = true;
     return ok;
   }
