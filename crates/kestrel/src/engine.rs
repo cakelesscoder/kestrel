@@ -4,6 +4,7 @@
 use gtk::prelude::*;
 use crate::settings;
 use std::cell::RefCell;
+use std::collections::HashSet;
 #[allow(unused_imports)]
 use crate::wk::*;
 use webkit2gtk::{
@@ -20,17 +21,28 @@ thread_local! {
     static PRIVATE: RefCell<Option<WebContext>> = const { RefCell::new(None) };
     /// Container contexts (container id → context), made when a container tab first loads.
     static CONTAINERS: RefCell<std::collections::HashMap<String, WebContext>> = RefCell::new(Default::default());
-    /// True while a tab is open on a site the user let use third-party cookies.
-    static COOKIE_EXCEPTION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Contexts ("normal", "private", "c:<container>") whose cookie policy is relaxed right
+    /// now because one of their tabs is on a site the user let use third-party cookies.
+    static COOKIE_EXEMPT: RefCell<HashSet<String>> = RefCell::new(Default::default());
+    /// Sites allowed third-party cookies (the site table, read once instead of per tab per load).
+    static COOKIE_ALLOWED: RefCell<Option<HashSet<String>>> = const { RefCell::new(None) };
     /// Sites allowed third-party cookies from a private window (forgotten on exit).
-    static COOKIE_ALLOWED_SESSION: RefCell<std::collections::HashSet<String>> = RefCell::new(Default::default());
+    static COOKIE_ALLOWED_SESSION: RefCell<HashSet<String>> = RefCell::new(Default::default());
 }
 
 /// Whether `host` may use third-party cookies (the user said so in the cookie banner).
 pub fn third_party_allowed(host: &str) -> bool {
-    !host.is_empty()
-        && (crate::db::site_get(host, "third_party_cookies").as_deref() == Some("allow")
-            || COOKIE_ALLOWED_SESSION.with(|s| s.borrow().contains(host)))
+    if host.is_empty() {
+        return false;
+    }
+    COOKIE_ALLOWED_SESSION.with(|s| s.borrow().contains(host))
+        || COOKIE_ALLOWED.with(|a| {
+            a.borrow_mut()
+                .get_or_insert_with(|| {
+                    crate::db::site_all().into_iter().filter(|s| s.key == "third_party_cookies" && s.value == "allow").map(|s| s.host).collect()
+                })
+                .contains(host)
+        })
 }
 
 /// Let `host` use third-party cookies (remembered unless private).
@@ -39,16 +51,47 @@ pub fn allow_third_party(host: &str, private: bool) {
         COOKIE_ALLOWED_SESSION.with(|s| s.borrow_mut().insert(host.to_string()));
     } else {
         crate::db::site_set(host, "third_party_cookies", Some("allow"));
+        COOKIE_ALLOWED.with(|a| *a.borrow_mut() = None);
     }
     refresh_cookie_exception();
 }
 
-/// WebKit's cookie policy is per context, not per site: relax it while any tab is on an
-/// allowed site, and block again once none are.
+/// Block third-party cookies for `host` again (shield menu / Settings → Site settings).
+pub fn revoke_third_party(host: &str) {
+    crate::db::site_set(host, "third_party_cookies", None);
+    COOKIE_ALLOWED_SESSION.with(|s| s.borrow_mut().remove(host));
+    COOKIE_ALLOWED.with(|a| *a.borrow_mut() = None);
+    refresh_cookie_exception();
+}
+
+/// Which context a tab's pages live in, as COOKIE_EXEMPT names them.
+fn context_key(private: bool, container: Option<&str>) -> String {
+    match container {
+        _ if private => "private".into(),
+        Some(id) => format!("c:{id}"),
+        None => "normal".into(),
+    }
+}
+
+/// WebKit's cookie policy is per context, not per site: relax it in a context while one of
+/// its loaded tabs is on an allowed site, and block again once none are. Other contexts
+/// (private windows, containers) keep blocking. Cheap when nothing changes (no IPC).
 pub fn refresh_cookie_exception() {
-    let any = crate::browser::all_tabs().iter().any(|t| third_party_allowed(&t.host()));
-    if COOKIE_EXCEPTION.with(|c| c.replace(any)) != any {
-        apply_all_contexts();
+    let want: HashSet<String> = crate::browser::all_tabs()
+        .iter()
+        .filter(|t| t.view().is_some() && third_party_allowed(&t.host()))
+        .map(|t| context_key(t.private, t.container.borrow().as_deref()))
+        .collect();
+    let old = COOKIE_EXEMPT.with(|e| e.replace(want.clone()));
+    for key in old.symmetric_difference(&want) {
+        let ctx = match key.as_str() {
+            "normal" => NORMAL.with(|c| c.borrow().clone()),
+            "private" => PRIVATE.with(|c| c.borrow().clone()),
+            k => CONTAINERS.with(|m| m.borrow().get(k.trim_start_matches("c:")).cloned()),
+        };
+        if let Some(ctx) = ctx {
+            apply_cookie_policy(&ctx, want.contains(key));
+        }
     }
 }
 
@@ -66,7 +109,7 @@ pub fn container_context(id: &str) -> WebContext {
             .or_insert_with(|| {
                 let (data, cache) = container_dirs(id);
                 let ctx = make_persistent(&data, &cache, &cache.join("icons"));
-                configure(&ctx);
+                configure(&ctx, &format!("c:{id}"));
                 ctx
             })
             .clone()
@@ -84,7 +127,7 @@ pub fn context(private: bool) -> WebContext {
         c.borrow_mut()
             .get_or_insert_with(|| {
                 let ctx = make_context(private);
-                configure(&ctx);
+                configure(&ctx, if private { "private" } else { "normal" });
                 ctx
             })
             .clone()
@@ -133,26 +176,30 @@ fn make_persistent(data: &std::path::Path, cache: &std::path::Path, icons: &std:
     ctx
 }
 
-fn configure(ctx: &WebContext) {
+fn configure(ctx: &WebContext, key: &str) {
     let s = settings::get();
     // Smaller in-memory caches than WebBrowser; back/forward still works, just reloads.
     ctx.set_cache_model(CacheModel::DocumentBrowser);
-    apply_context_settings(ctx);
+    apply_context_settings(ctx, key);
     ctx.set_spell_checking_enabled(s.spellcheck);
     crate::internal::register(ctx);
     ctx.connect_download_started(|_, dl| crate::downloads::started(dl));
 }
 
-/// Settings that live on the context / data manager (re-run when the user changes them).
-pub fn apply_context_settings(ctx: &WebContext) {
+fn apply_cookie_policy(ctx: &WebContext, exempt: bool) {
     let s = settings::get();
     if let Some(dm) = ctx.website_data_manager() {
-        let exception = COOKIE_EXCEPTION.with(|c| c.get());
-        dm.set_itp_enabled(s.itp && !exception);
+        dm.set_itp_enabled(s.itp && !exempt);
         if let Some(cm) = dm.cookie_manager() {
-            cm.set_accept_policy(if s.block_third_party_cookies && !exception { CookieAcceptPolicy::NoThirdParty } else { CookieAcceptPolicy::Always });
+            cm.set_accept_policy(if s.block_third_party_cookies && !exempt { CookieAcceptPolicy::NoThirdParty } else { CookieAcceptPolicy::Always });
         }
     }
+}
+
+/// Settings that live on the context / data manager (re-run when the user changes them).
+fn apply_context_settings(ctx: &WebContext, key: &str) {
+    let s = settings::get();
+    apply_cookie_policy(ctx, COOKIE_EXEMPT.with(|e| e.borrow().contains(key)));
     let langs: Vec<&str> = s.languages.iter().map(String::as_str).collect();
     if !langs.is_empty() {
         ctx.set_preferred_languages(&langs);
@@ -164,15 +211,13 @@ pub fn apply_context_settings(ctx: &WebContext) {
 }
 
 pub fn apply_all_contexts() {
-    for cell in [&NORMAL, &PRIVATE] {
-        cell.with(|c| {
-            if let Some(ctx) = c.borrow().as_ref() {
-                apply_context_settings(ctx);
-            }
-        });
+    for (key, cell) in [("normal", &NORMAL), ("private", &PRIVATE)] {
+        if let Some(ctx) = cell.with(|c| c.borrow().clone()) {
+            apply_context_settings(&ctx, key);
+        }
     }
-    for ctx in CONTAINERS.with(|m| m.borrow().values().cloned().collect::<Vec<_>>()) {
-        apply_context_settings(&ctx);
+    for (id, ctx) in CONTAINERS.with(|m| m.borrow().iter().map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>()) {
+        apply_context_settings(&ctx, &format!("c:{id}"));
     }
 }
 

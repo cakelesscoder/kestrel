@@ -327,6 +327,7 @@ impl Tab {
         drop(view);
         self.label.style_context().add_class("tab-discarded");
         self.audio.hide();
+        engine::refresh_cookie_exception();
     }
 
     /// Forget the view (tab closed): the widget tree owns and finalizes it.

@@ -275,6 +275,9 @@ pub fn handle_message(tab: &Rc<Tab>, msg: &Value) {
             })
         }
         "site.delete" => {
+            if s("key") == "third_party_cookies" {
+                engine::revoke_third_party(&s("host"));
+            }
             db::site_set(&s("host"), &s("key"), None);
             crate::dark::site_key_changed(&s("key"));
             Ok(Value::Null)

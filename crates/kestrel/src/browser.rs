@@ -1603,7 +1603,7 @@ impl BrowserWindow {
             // Permissions this site has
             let perms: Vec<(String, String)> = db::site_all()
                 .into_iter()
-                .filter(|p| p.host == host && (p.key.starts_with("perm_") || p.key.starts_with("storage_access")))
+                .filter(|p| p.host == host && (p.key.starts_with("perm_") || p.key.starts_with("storage_access") || p.key == "third_party_cookies"))
                 .map(|p| (p.key, p.value))
                 .collect();
             if !perms.is_empty() {
@@ -1620,6 +1620,9 @@ impl BrowserWindow {
                     let (h, k2, row2) = (host.clone(), k.clone(), row.clone());
                     b.connect_clicked(move |_| {
                         db::site_set(&h, &k2, None);
+                        if k2 == "third_party_cookies" {
+                            engine::revoke_third_party(&h);
+                        }
                         unsafe { row2.destroy() };
                     });
                     row.pack_start(&l, true, true, 0);
