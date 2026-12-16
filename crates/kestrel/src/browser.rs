@@ -83,8 +83,13 @@ pub struct BrowserWindow {
     progress: gtk::ProgressBar,
     suggest_pop: gtk::Popover,
     suggest_list: gtk::ListBox,
+    suggest_scroll: gtk::ScrolledWindow,
     suggestions: RefCell<Vec<Suggestion>>,
     suppress_suggest: Cell<bool>,
+    /// Bumped on every keystroke; history results for an older one are dropped.
+    suggest_gen: Cell<u32>,
+    /// The text the shown suggestions were made for.
+    suggest_for: RefCell<String>,
     findbar: gtk::Revealer,
     find_entry: gtk::Entry,
     find_label: gtk::Label,
@@ -92,9 +97,15 @@ pub struct BrowserWindow {
     palette_entry: gtk::Entry,
     palette_list: gtk::ListBox,
     palette_items: RefCell<Vec<Suggestion>>,
+    palette_gen: Cell<u32>,
     toast_label: gtk::Label,
     toast_rev: gtk::Revealer,
-    toast_gen: Cell<u32>,
+    toast_gen: Rc<Cell<u32>>,
+    /// The find controller whose result signals feed the find bar's label.
+    find_watch: RefCell<Option<(webkit2gtk::FindController, Vec<glib::SignalHandlerId>)>>,
+    /// Fullscreen with the toolbar shown just for typing an address.
+    peek_toolbar: Cell<bool>,
+    pub(crate) downloads_ui: crate::downloads_panel::ButtonUi,
     chord: RefCell<String>,
     pub closed: RefCell<Vec<(String, String, Option<glib::Bytes>)>>,
     fullscreen_page: Cell<bool>,
@@ -143,7 +154,10 @@ impl BrowserWindow {
         shield.set_tooltip_text(Some("This site: privacy and permissions"));
         shield.set_relief(gtk::ReliefStyle::None);
         shield.set_focus_on_click(false);
-        let downloads_btn = icon_button("folder-download-symbolic", "Downloads (Ctrl+J)");
+        // Its icon and progress line come from downloads_panel::ButtonUi.
+        let downloads_btn = gtk::Button::new();
+        downloads_btn.set_focus_on_click(false);
+        downloads_btn.set_relief(gtk::ReliefStyle::None);
         let menu = gtk::MenuButton::new();
         menu.set_image(Some(&gtk::Image::from_icon_name(Some("open-menu-symbolic"), gtk::IconSize::Button)));
         menu.set_relief(gtk::ReliefStyle::None);
@@ -285,7 +299,13 @@ impl BrowserWindow {
         suggest_pop.style_context().add_class("kestrel");
         let suggest_list = gtk::ListBox::new();
         suggest_list.set_selection_mode(gtk::SelectionMode::Browse);
-        suggest_pop.add(&suggest_list);
+        let suggest_scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+        suggest_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        suggest_scroll.set_propagate_natural_height(true);
+        suggest_scroll.add(&suggest_list);
+        suggest_scroll.show_all();
+        suggest_pop.add(&suggest_scroll);
+        let downloads_ui = crate::downloads_panel::ButtonUi::new(&downloads_btn);
 
         let bw = Rc::new(BrowserWindow {
             win,
@@ -308,8 +328,11 @@ impl BrowserWindow {
             progress,
             suggest_pop,
             suggest_list,
+            suggest_scroll,
             suggestions: RefCell::new(Vec::new()),
             suppress_suggest: Cell::new(false),
+            suggest_gen: Cell::new(0),
+            suggest_for: RefCell::new(String::new()),
             findbar,
             find_entry,
             find_label,
@@ -317,9 +340,13 @@ impl BrowserWindow {
             palette_entry,
             palette_list,
             palette_items: RefCell::new(Vec::new()),
+            palette_gen: Cell::new(0),
             toast_label,
             toast_rev,
-            toast_gen: Cell::new(0),
+            toast_gen: Rc::new(Cell::new(0)),
+            find_watch: RefCell::new(None),
+            peek_toolbar: Cell::new(false),
+            downloads_ui,
             chord: RefCell::new(String::new()),
             closed: RefCell::new(Vec::new()),
             fullscreen_page: Cell::new(false),
@@ -367,6 +394,15 @@ impl BrowserWindow {
                         match cmd.as_str() {
                             "@shield" => b.shield.set_active(true),
                             "@picker" => crate::containers::picker(&b),
+                            "@downloads" => b.show_downloads_panel(),
+                            "@dlclear" => {
+                                crate::downloads::clear_finished();
+                                crate::downloads_panel::refresh_all();
+                            }
+                            c if c.starts_with("@dlremove ") => {
+                                crate::downloads::remove(c[10..].trim().parse().unwrap_or(0));
+                                crate::downloads_panel::refresh_all();
+                            }
                             "@tabmenu" => {
                                 if let Some(t) = b.current() {
                                     crate::containers::tab_menu(&t);
@@ -449,7 +485,7 @@ impl BrowserWindow {
         self.reload.set_visible(a.show_reload);
         self.shield.set_visible(a.show_shield);
         self.star.set_visible(a.show_bookmark);
-        self.downloads_btn.set_visible(a.show_downloads);
+        self.downloads_ui.sync_visibility();
         // Web apps: just the page.
         if crate::apps::current().is_some() {
             self.chrome.set_no_show_all(true);
@@ -544,7 +580,6 @@ impl BrowserWindow {
 
         // Address bar
         let w2 = w.clone();
-        let w2 = w.clone();
         self.url.connect_activate(move |_| {
             if let Some(me) = w2.upgrade() {
                 me.url_go(false);
@@ -553,7 +588,7 @@ impl BrowserWindow {
         let w2 = w.clone();
         self.url.connect_changed(move |e| {
             let Some(me) = w2.upgrade() else { return };
-            if me.suppress_suggest.get() || !e.has_focus() {
+            if me.suppress_suggest.get() || !e.is_focus() {
                 return;
             }
             me.update_suggestions(&e.text());
@@ -573,17 +608,28 @@ impl BrowserWindow {
                 let next = match key {
                     gdk::keys::constants::Down | gdk::keys::constants::Tab => Some((cur + 1).min(n - 1)),
                     gdk::keys::constants::Up | gdk::keys::constants::ISO_Left_Tab => Some((cur - 1).max(0)),
+                    gdk::keys::constants::Page_Down => Some((cur + 5).min(n - 1)),
+                    gdk::keys::constants::Page_Up => Some((cur - 5).max(0)),
                     _ => None,
                 };
                 if let Some(i) = next {
                     if let Some(r) = me.suggest_list.row_at_index(i) {
                         me.suggest_list.select_row(Some(&r));
+                        scroll_to_row(&me.suggest_scroll, &r);
                     }
                     return glib::Propagation::Stop;
                 }
+                // Like Firefox: the first Escape only closes the list, keeping what was typed.
+                if key == gdk::keys::constants::Escape {
+                    me.suggest_gen.set(me.suggest_gen.get().wrapping_add(1));
+                    me.suggest_pop.popdown();
+                    return glib::Propagation::Stop;
+                }
+            } else if key == gdk::keys::constants::Down && !me.url.text().trim().is_empty() {
+                me.update_suggestions(&me.url.text());
+                return glib::Propagation::Stop;
             }
             if key == gdk::keys::constants::Escape {
-                me.suggest_pop.popdown();
                 me.sync_url();
                 if let Some(v) = me.current().and_then(|t| t.view()) {
                     v.grab_focus();
@@ -605,7 +651,9 @@ impl BrowserWindow {
                 let me2 = me.clone();
                 glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
                     if !me2.url.has_focus() {
+                        me2.suggest_gen.set(me2.suggest_gen.get().wrapping_add(1));
                         me2.suggest_pop.popdown();
+                        me2.end_toolbar_peek();
                     }
                 });
             }
@@ -636,9 +684,15 @@ impl BrowserWindow {
             let me2 = me.clone();
             glib::idle_add_local_once(move || {
                 me2.sync_chrome();
+                // The find bar follows the tab: search the new one for the same text.
+                if me2.findbar.reveals_child() {
+                    let text = me2.find_entry.text();
+                    me2.find_label.set_text("");
+                    me2.find(&text, true);
+                }
                 if let Some(t) = me2.current() {
                     if let Some(v) = t.view() {
-                        if !me2.url.has_focus() || !t.uri().starts_with("kestrel://newtab") {
+                        if !me2.url.is_focus() || !t.uri().starts_with("kestrel://newtab") {
                             v.grab_focus();
                         }
                     }
@@ -777,10 +831,10 @@ impl BrowserWindow {
         self.win.connect_window_state_event(move |_, ev| {
             if let Some(me) = w2.upgrade() {
                 let fs = ev.new_window_state().contains(gdk::WindowState::FULLSCREEN);
-                me.toolbar.set_visible(!fs || !me.fullscreen_page.get() && false);
-                me.update_tabs_visibility();
-                if !fs {
-                    me.toolbar.show();
+                if ev.changed_mask().contains(gdk::WindowState::FULLSCREEN) {
+                    me.toolbar.set_visible(!fs);
+                    me.peek_toolbar.set(false);
+                    me.update_tabs_visibility();
                 }
             }
             glib::Propagation::Proceed
@@ -998,10 +1052,8 @@ impl BrowserWindow {
         } else {
             self.progress.hide();
         }
-        self.reload.set_image(Some(&gtk::Image::from_icon_name(
-            Some(if v.is_loading() { "process-stop-symbolic" } else { "view-refresh-symbolic" }),
-            gtk::IconSize::Button,
-        )));
+        set_button_icon(&self.reload, if v.is_loading() { "process-stop-symbolic" } else { "view-refresh-symbolic" });
+        self.reload.set_tooltip_text(Some(if v.is_loading() { "Stop loading" } else { "Reload (Ctrl+R, r)" }));
     }
 
     fn sync_url(&self) {
@@ -1014,7 +1066,7 @@ impl BrowserWindow {
 
     pub fn sync_chrome(&self) {
         let Some(tab) = self.current() else { return };
-        if !self.url.has_focus() {
+        if !self.url.is_focus() {
             self.sync_url();
         }
         let title = tab.title();
@@ -1029,10 +1081,7 @@ impl BrowserWindow {
         self.fwd.set_sensitive(v.as_ref().is_some_and(|v| v.can_go_forward()));
         let uri = tab.uri();
         let starred = !uri.is_empty() && db::bookmark_for(&uri).is_some();
-        self.star.set_image(Some(&gtk::Image::from_icon_name(
-            Some(if starred { "starred-symbolic" } else { "non-starred-symbolic" }),
-            gtk::IconSize::Button,
-        )));
+        set_button_icon(&self.star, if starred { "starred-symbolic" } else { "non-starred-symbolic" });
         if starred {
             self.star.style_context().add_class("active");
         } else {
@@ -1047,20 +1096,43 @@ impl BrowserWindow {
     }
 
     pub fn focus_url(&self) {
+        // In full screen the toolbar is hidden: show it while the address bar is in use.
+        if self.is_fullscreen() && !self.toolbar.is_visible() {
+            self.peek_toolbar.set(true);
+            self.toolbar.show();
+            let a = settings::get().appearance;
+            if a.single_row && !matches!(a.tab_position.as_str(), "left" | "right") {
+                self.notebook.set_show_tabs(true);
+            }
+        }
         self.url.grab_focus();
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        self.win.window().is_some_and(|w| w.state().contains(gdk::WindowState::FULLSCREEN))
+    }
+
+    /// Hide the toolbar again after `focus_url` showed it in full screen.
+    fn end_toolbar_peek(&self) {
+        if self.peek_toolbar.replace(false) && self.is_fullscreen() {
+            self.toolbar.hide();
+            self.update_tabs_visibility();
+        }
     }
 
     pub fn toast(&self, text: &str) {
         self.toast_label.set_text(text);
         self.toast_rev.show_all();
         self.toast_rev.set_reveal_child(true);
-        let generation = self.toast_gen.get() + 1;
+        let generation = self.toast_gen.get().wrapping_add(1);
         self.toast_gen.set(generation);
         let rev = self.toast_rev.clone();
-        let me_gen = self.toast_gen.as_ptr();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(2600), move || {
-            // Only hide if no newer toast arrived.
-            if unsafe { *me_gen } == generation {
+        let current = Rc::downgrade(&self.toast_gen);
+        // Longer messages stay up a little longer.
+        let ms = 2400 + 30 * text.chars().count().min(160) as u64;
+        glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+            // Only hide if no newer toast arrived (and the window still exists).
+            if current.upgrade().is_some_and(|g| g.get() == generation) {
                 rev.set_reveal_child(false);
             }
         });
@@ -1167,8 +1239,11 @@ impl BrowserWindow {
 
     /// Enter in the address bar: the highlighted suggestion, or what was typed. Alt+Enter opens a new tab.
     fn url_go(self: &Rc<Self>, new_tab: bool) {
-        let selected = if self.suggest_pop.is_visible() { self.suggest_list.selected_row().map(|r| r.index() as usize) } else { None };
+        // A list made for older text (history still on its way) doesn't count.
+        let fresh = *self.suggest_for.borrow() == self.url.text().trim();
+        let selected = if fresh && self.suggest_pop.is_visible() { self.suggest_list.selected_row().map(|r| r.index() as usize) } else { None };
         let act = selected.filter(|i| *i > 0).and_then(|i| self.suggestions.borrow().get(i).map(|s| s.action.clone()));
+        self.suggest_gen.set(self.suggest_gen.get().wrapping_add(1));
         self.suggest_pop.popdown();
         match act {
             Some(a) => self.run_act(a, new_tab),
@@ -1181,7 +1256,7 @@ impl BrowserWindow {
 
     // ---------- suggestions ----------
 
-    fn fill_list(list: &gtk::ListBox, items: &[Suggestion]) {
+    fn fill_list(list: &gtk::ListBox, items: &[Suggestion], focusable: bool) {
         for c in list.children() {
             list.remove(&c);
         }
@@ -1211,6 +1286,12 @@ impl BrowserWindow {
             row.pack_start(&kind, false, false, 0);
             row.pack_start(&col, true, true, 0);
             list.add(&row);
+            if !focusable {
+                // Clicking a suggestion mustn't take focus from the address bar.
+                if let Some(r) = row.parent() {
+                    r.set_can_focus(false);
+                }
+            }
         }
         list.show_all();
         if let Some(r) = list.row_at_index(0) {
@@ -1218,12 +1299,27 @@ impl BrowserWindow {
         }
     }
 
+    /// Suggestions as the address bar changes. Tabs and bookmarks are instant; history is
+    /// searched on a worker thread and the list is shown once, when it arrives.
     fn update_suggestions(self: &Rc<Self>, text: &str) {
-        let text = text.trim();
+        let text = text.trim().to_string();
+        let generation = self.suggest_gen.get().wrapping_add(1);
+        self.suggest_gen.set(generation);
         if text.is_empty() {
+            self.suggest_for.borrow_mut().clear();
             self.suggest_pop.popdown();
             return;
         }
+        let w = Rc::downgrade(self);
+        db::suggest_bg(&text.clone(), 8, move |hist| {
+            let Some(me) = w.upgrade() else { return };
+            if me.suggest_gen.get() == generation && me.url.is_focus() {
+                me.show_suggestions(&text, hist);
+            }
+        });
+    }
+
+    fn build_suggestions(&self, text: &str, hist: Vec<db::Entry>) -> Vec<Suggestion> {
         let mut out = Vec::new();
         let resolved = resolve_input(text);
         let is_search = !looks_like_url(text);
@@ -1233,49 +1329,73 @@ impl BrowserWindow {
             sub: if is_search { search_engine_name(text) } else { resolved.clone() },
             action: Act::Open(resolved),
         });
+        // "https://a.com/" and "https://a.com" are the same place.
+        let key = |u: &str| u.trim_end_matches('/').to_string();
+        let mut seen: std::collections::HashSet<String> = out.iter().filter(|s| s.kind == "Go").map(|s| key(&s.sub)).collect();
         let lower = text.to_lowercase();
-        for w in windows() {
+        let current = self.current();
+        let mut tabs = 0;
+        'w: for w in windows() {
             for t in w.tabs.borrow().iter() {
-                if out.len() > 3 {
-                    break;
+                if tabs >= 3 {
+                    break 'w;
                 }
-                if (t.title().to_lowercase().contains(&lower) || t.uri().to_lowercase().contains(&lower))
-                    && !self.current().is_some_and(|c| Rc::ptr_eq(&c, t))
-                {
-                    out.push(Suggestion { kind: "Tab", title: t.title(), sub: t.uri(), action: Act::Tab(t.id) });
+                if current.as_ref().is_some_and(|c| Rc::ptr_eq(c, t)) {
+                    continue;
+                }
+                let (title, uri) = (t.title(), t.uri());
+                if (title.to_lowercase().contains(&lower) || uri.to_lowercase().contains(&lower)) && seen.insert(key(&uri)) {
+                    out.push(Suggestion { kind: "Tab", title, sub: uri, action: Act::Tab(t.id) });
+                    tabs += 1;
                 }
             }
         }
         for b in db::search_bookmarks(text, 4) {
-            out.push(Suggestion { kind: "Bookmark", title: b.title.clone(), sub: b.url.clone(), action: Act::Open(b.url) });
-        }
-        if !self.private || true {
-            for h in db::suggest(text, 8) {
-                if out.iter().any(|s| s.sub == h.url) {
-                    continue;
-                }
-                out.push(Suggestion {
-                    kind: "History",
-                    title: if h.title.is_empty() { display_uri(&h.url) } else { h.title.clone() },
-                    sub: h.url.clone(),
-                    action: Act::Open(h.url),
-                });
-                if out.len() >= 10 {
-                    break;
-                }
+            if seen.insert(key(&b.url)) {
+                let title = if b.title.is_empty() { display_uri(&b.url) } else { b.title.clone() };
+                out.push(Suggestion { kind: "Bookmark", title, sub: b.url.clone(), action: Act::Open(b.url) });
             }
         }
-        Self::fill_list(&self.suggest_list, &out);
+        for h in hist {
+            if out.len() >= 10 {
+                break;
+            }
+            if !seen.insert(key(&h.url)) {
+                continue;
+            }
+            out.push(Suggestion {
+                kind: "History",
+                title: if h.title.is_empty() { display_uri(&h.url) } else { h.title.clone() },
+                sub: h.url.clone(),
+                action: Act::Open(h.url),
+            });
+        }
+        out
+    }
+
+    fn show_suggestions(self: &Rc<Self>, text: &str, hist: Vec<db::Entry>) {
+        let out = self.build_suggestions(text, hist);
+        Self::fill_list(&self.suggest_list, &out, false);
         *self.suggestions.borrow_mut() = out;
-        // Follow the address bar, but never wider than the window; GTK3 popovers keep their
-        // largest size, so drop it and size again each time.
-        let width = self.url.allocated_width().min(self.win.allocated_width() - 32).max(320);
+        *self.suggest_for.borrow_mut() = text.to_string();
+        // Follow the address bar, but never wider than the window, nor taller than the room
+        // under the bar (GTK3 popovers can't leave the window). Popovers keep their largest
+        // size, so drop it and size again each time.
+        let win_w = self.win.allocated_width();
+        let width = self.url.allocated_width().min(win_w - 32).max(320.min(win_w - 16));
         self.suggest_list.set_size_request(width - 16, -1);
+        let below = self.url.translate_coordinates(&self.win, 0, self.url.allocated_height()).map(|(_, y)| y).unwrap_or(0);
+        let above = self.url.translate_coordinates(&self.win, 0, 0).map(|(_, y)| y).unwrap_or(0);
+        let room = (self.win.allocated_height() - below).max(above) - 40;
+        self.suggest_scroll.set_max_content_height(room.clamp(120, 560));
+        self.suggest_scroll.vadjustment().set_value(0.0);
         self.suggest_pop.set_size_request(-1, -1);
         self.suggest_pop.queue_resize();
-        self.suggest_pop.popup();
-        // Popover steals focus in GTK3; keep typing in the entry.
-        self.url.grab_focus_without_selecting();
+        if !self.suggest_pop.is_visible() {
+            self.suggest_pop.popup();
+            // Popover steals focus in GTK3; keep typing in the entry.
+            self.url.grab_focus_without_selecting();
+        }
     }
 
     // ---------- palette ----------
@@ -1343,20 +1463,40 @@ impl BrowserWindow {
                 for b in db::search_bookmarks(q, 6) {
                     out.push(Suggestion { kind: "Bookmark", title: b.title.clone(), sub: b.url.clone(), action: Act::Open(b.url) });
                 }
-                for h in db::suggest(q, 8) {
-                    if out.iter().any(|s| s.sub == h.url) {
-                        continue;
-                    }
-                    out.push(Suggestion { kind: "History", title: if h.title.is_empty() { display_uri(&h.url) } else { h.title }, sub: h.url.clone(), action: Act::Open(h.url) });
-                }
             }
         }
         if !self.private {
             out.splice(0..0, crate::containers::palette_items(&ql));
         }
         out.truncate(40);
-        Self::fill_list(&self.palette_list, &out);
+        Self::fill_list(&self.palette_list, &out, true);
         *self.palette_items.borrow_mut() = out;
+        let generation = self.palette_gen.get().wrapping_add(1);
+        self.palette_gen.set(generation);
+        // History comes from a worker thread and is added at the end of the list.
+        if !cmd_only && !q.is_empty() {
+            let w = Rc::downgrade(self);
+            db::suggest_bg(q, 8, move |hist| {
+                let Some(me) = w.upgrade() else { return };
+                if me.palette_gen.get() != generation || !me.palette.is_visible() {
+                    return;
+                }
+                let mut items = std::mem::take(&mut *me.palette_items.borrow_mut());
+                let sel = me.palette_list.selected_row().map(|r| r.index()).unwrap_or(0);
+                for h in hist {
+                    if items.len() >= 40 || items.iter().any(|s| s.sub.trim_end_matches('/') == h.url.trim_end_matches('/')) {
+                        continue;
+                    }
+                    let title = if h.title.is_empty() { display_uri(&h.url) } else { h.title };
+                    items.push(Suggestion { kind: "History", title, sub: h.url.clone(), action: Act::Open(h.url) });
+                }
+                Self::fill_list(&me.palette_list, &items, true);
+                if let Some(r) = me.palette_list.row_at_index(sel) {
+                    me.palette_list.select_row(Some(&r));
+                }
+                *me.palette_items.borrow_mut() = items;
+            });
+        }
     }
 
     // ---------- find ----------
@@ -1364,6 +1504,7 @@ impl BrowserWindow {
     pub fn open_find(&self) {
         self.findbar.show_all();
         self.findbar.set_reveal_child(true);
+        self.find_label.set_text("");
         self.find_entry.grab_focus();
         if !self.find_entry.text().is_empty() {
             self.find(&self.find_entry.text(), true);
@@ -1392,12 +1533,35 @@ impl BrowserWindow {
         if !text.chars().any(|c| c.is_uppercase()) {
             opts |= FindOptions::CASE_INSENSITIVE;
         }
-        let label = self.find_label.clone();
-        fc.connect_counted_matches(move |_, n| label.set_text(&format!("{n} matches")));
-        let label = self.find_label.clone();
-        fc.connect_failed_to_find_text(move |_| label.set_text("Not found"));
+        self.watch_find(&fc);
         fc.count_matches(text, opts.bits(), 1000);
         fc.search(text, opts.bits(), 1000);
+    }
+
+    /// Feed the label from this find controller only (connecting on every keystroke piled
+    /// up handlers, and a tab switched away from kept writing into the label).
+    fn watch_find(&self, fc: &webkit2gtk::FindController) {
+        let mut w = self.find_watch.borrow_mut();
+        if w.as_ref().is_some_and(|(c, _)| c == fc) {
+            return;
+        }
+        if let Some((old, ids)) = w.take() {
+            for id in ids {
+                old.disconnect(id);
+            }
+        }
+        let label = self.find_label.clone();
+        let a = fc.connect_counted_matches(move |_, n| {
+            label.set_text(&match n {
+                0 => "Not found".to_string(),
+                1 => "1 match".to_string(),
+                n if n >= 1000 => "1000+ matches".to_string(),
+                n => format!("{n} matches"),
+            })
+        });
+        let label = self.find_label.clone();
+        let b = fc.connect_failed_to_find_text(move |_| label.set_text("Not found"));
+        *w = Some((fc.clone(), vec![a, b]));
     }
 
     pub fn find_next(&self, forward: bool) {
@@ -1418,13 +1582,26 @@ impl BrowserWindow {
 
     /// The downloads panel, under the downloads button (or the address bar if that's hidden).
     pub fn show_downloads_panel(self: &Rc<Self>) {
-        let anchor: gtk::Widget = if self.downloads_btn.is_visible() { self.downloads_btn.clone().upcast() } else { self.url.clone().upcast() };
-        crate::downloads_panel::show(self, &anchor);
+        crate::downloads_panel::show(self, &self.downloads_anchor(), false);
     }
 
+    /// The panel opened by a download starting: doesn't take focus, closes by itself.
+    pub fn show_downloads_panel_peek(self: &Rc<Self>) {
+        crate::downloads_panel::show(self, &self.downloads_anchor(), true);
+    }
+
+    fn downloads_anchor(&self) -> gtk::Widget {
+        if self.downloads_btn.is_mapped() { self.downloads_btn.clone().upcast() } else { self.url.clone().upcast() }
+    }
+
+    /// A one-off popover: destroyed once closed (they used to pile up, one per click).
     fn popover_for(&self, relative: &impl IsA<gtk::Widget>) -> gtk::Popover {
         let p = gtk::Popover::new(Some(relative));
         p.style_context().add_class("kestrel-pop");
+        p.connect_closed(|p| {
+            let p = p.clone();
+            glib::idle_add_local_once(move || unsafe { p.destroy() });
+        });
         p
     }
 
@@ -2004,4 +2181,29 @@ fn new_tab_btn_rect(overlay: &gtk::Overlay, nb: &gtk::Notebook, spot: &gtk::Butt
         }
     }
     Some(gtk::Rectangle::new(x, y, w, h))
+}
+
+/// Change a toolbar button's icon in place (a new image on every progress tick was wasteful).
+fn set_button_icon(b: &gtk::Button, icon: &str) {
+    if let Some(img) = b.image().and_then(|i| i.downcast::<gtk::Image>().ok()) {
+        if img.icon_name().as_deref() != Some(icon) {
+            img.set_from_icon_name(Some(icon), gtk::IconSize::Button);
+        }
+    } else {
+        b.set_image(Some(&gtk::Image::from_icon_name(Some(icon), gtk::IconSize::Button)));
+    }
+}
+
+/// Scroll a list inside `scroll` so `row` is visible (keyboard selection doesn't by itself).
+fn scroll_to_row(scroll: &gtk::ScrolledWindow, row: &gtk::ListBoxRow) {
+    let Some(list) = row.parent() else { return };
+    let Some((_, y)) = row.translate_coordinates(&list, 0, 0) else { return };
+    let h = row.allocated_height() as f64;
+    let adj = scroll.vadjustment();
+    let (y, top, page) = (y as f64, adj.value(), adj.page_size());
+    if y < top {
+        adj.set_value(y);
+    } else if y + h > top + page {
+        adj.set_value(y + h - page);
+    }
 }
