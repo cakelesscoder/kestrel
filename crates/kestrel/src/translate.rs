@@ -73,8 +73,10 @@ struct State {
     to: String,
     /// Bumped on every navigation: async results for an older page are dropped.
     generation: u64,
-    /// The user chose "Show original" on this site in this tab: don't auto-translate it again.
-    declined_host: String,
+    /// The user chose "Show original" on this page (address without #fragment): don't
+    /// auto-translate it again on reload or back/forward. Other pages of the site still are
+    /// ("Never translate this site" is the lasting choice).
+    declined_page: String,
     /// The language model is being downloaded for this translation.
     downloading: bool,
     /// The current navigation has committed: "ready" messages are from the new page.
@@ -268,14 +270,15 @@ fn detected(tab: &Rc<Tab>, lang: &str, sample: &str, target: String) {
     let host = engine::host_of(&tab.uri());
     let s = settings::get();
     let preferred = s.languages.iter().any(|l| base(l) == from);
+    let page = page_of(&tab.uri());
     let declined = with(tab.id, |st| {
         st.phase = Phase::Offered;
         st.from = from.clone();
         st.to = target.clone();
-        if st.declined_host != host {
-            st.declined_host.clear();
+        if st.declined_page != page {
+            st.declined_page.clear();
         }
-        !st.declined_host.is_empty()
+        !st.declined_page.is_empty()
     });
     let auto = s.auto_translate && sure && !preferred && !declined && !lang_never(&from) && !site_never(&host) && !recently_failed(&from, &target);
     if auto {
@@ -312,7 +315,7 @@ pub fn translate(tab: &Rc<Tab>, target: Option<&str>) {
         return;
     }
     let target = target.map(String::from).unwrap_or_else(|| settings::get().translate_target);
-    with(tab.id, |s| s.declined_host.clear());
+    with(tab.id, |s| s.declined_page.clear());
     start(tab, None, target, false);
 }
 
@@ -325,19 +328,24 @@ pub fn options(tab: &Rc<Tab>) {
     }
 }
 
-/// Put the page back as it was. `declined`: the user asked, so don't translate this site
+/// A page's address without its #fragment.
+fn page_of(uri: &str) -> String {
+    uri.split('#').next().unwrap_or(uri).to_string()
+}
+
+/// Put the page back as it was. `declined`: the user asked, so don't translate this page
 /// again automatically in this tab.
 fn show_original(tab: &Rc<Tab>, declined: bool) {
     tab.run("KestrelTranslate.restore(); KestrelTranslate.observe(false)");
     tab.translated.set(false);
-    let host = engine::host_of(&tab.uri());
+    let page = page_of(&tab.uri());
     with(tab.id, |s| {
         if s.phase != Phase::None {
             s.phase = Phase::Offered;
         }
         s.downloading = false;
         if declined {
-            s.declined_host = host;
+            s.declined_page = page;
         }
     });
     sync(tab);
@@ -779,7 +787,7 @@ fn build_content(tab: &Rc<Tab>, pop: &gtk::Popover) -> gtk::Box {
             close_popover_for(t.id);
         } else {
             let (from, to) = with(t.id, |s| {
-                s.declined_host.clear();
+                s.declined_page.clear();
                 (s.from.clone(), s.to.clone())
             });
             let key = (base(&from), base(&to));

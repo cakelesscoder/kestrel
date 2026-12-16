@@ -25,6 +25,24 @@
     const v = editable(el);
     if (v !== last) { last = v; post({ t: 'insert', v }); }
   };
+  // ---------- which frame a click is in ----------
+  // WebKit doesn't tell Kestrel which frame a navigation is for. Clicks (and Enter) are
+  // reported first, so a link clicked inside a frame isn't taken for the tab's own navigation.
+  {
+    const gesture = (e) => {
+      if (top) { post({ t: 'top-gesture' }); return; }
+      const el = (e.composedPath && e.composedPath()[0]) || e.target;
+      const a = el && el.closest && el.closest('a[target]');
+      const t = a ? (a.getAttribute('target') || '').toLowerCase() : '';
+      if (t === '_top' || (t === '_parent' && window.parent === window.top)) return; // it does navigate the tab
+      post({ t: 'frame-gesture' });
+    };
+    addEventListener('click', gesture, true);
+    addEventListener('auxclick', gesture, true);
+    addEventListener('submit', gesture, true);
+    addEventListener('keydown', (e) => { if (e.key === 'Enter') gesture(e); }, true);
+  }
+
   document.addEventListener('focusin', check, true);
   document.addEventListener('focusout', () => setTimeout(check, 0), true);
   window.addEventListener('focus', () => { last = null; check(); }, true);

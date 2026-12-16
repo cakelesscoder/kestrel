@@ -29,6 +29,7 @@ let S = {}, info = {};
 const sections = [
   ['general', 'General', [
     ['restore_session', 'bool', 'Reopen tabs from last time', 'Tabs come back unloaded, so starting stays fast.'],
+    ['confirm_quit', 'bool', 'Ask before quitting with several tabs open', 'Ctrl+Q twice quits straight away.'],
     ['homepage', 'text', 'New tab / home page'],
     ['download_dir', 'text', 'Download folder'],
     ['ask_download_location', 'bool', 'Ask where to save each download'],

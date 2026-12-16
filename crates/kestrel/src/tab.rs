@@ -56,6 +56,8 @@ pub struct Tab {
     pub reader_pending: Cell<bool>,
     pub blocker_off: Cell<bool>,
     pub gpu_offered: Cell<bool>,
+    /// When the user last clicked inside a frame (not the page itself): see decide_policy.
+    frame_gesture: Cell<Option<Instant>>,
     /// Shares its web process with an opener or popup (window.open).
     pub related: Cell<bool>,
     /// The next commit is Kestrel's own content (error page, reader view): not history.
@@ -151,6 +153,7 @@ impl Tab {
             reader_pending: Cell::new(false),
             blocker_off: Cell::new(false),
             gpu_offered: Cell::new(false),
+            frame_gesture: Cell::new(None),
             related: Cell::new(false),
             alt_pending: Cell::new(false),
             container: RefCell::new(None),
@@ -957,7 +960,10 @@ impl Tab {
                 // already shows its address) or one the user made. Otherwise an iframe (an ad,
                 // an embed) could take the tab to its address. Page-script redirects of the
                 // tab get their settings and HTTPS upgrade in load_changed (Started) instead.
-                let own = v.uri().is_some_and(|u| u == uri) || action.is_user_gesture();
+                // A user gesture counts only if it wasn't a click inside a frame (the page helper
+                // reports those just before the navigation).
+                let in_frame = self.frame_gesture.get().is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1000));
+                let own = v.uri().is_some_and(|u| u == uri) || (action.is_user_gesture() && !in_frame);
                 if !own {
                     let host = self.settings_host.borrow().clone();
                     decision.use_with_policies(&engine::website_policies(&host));
@@ -1184,13 +1190,15 @@ impl Tab {
                         }
                     }
                     "spawn" => {
-                        let _ = std::process::Command::new("mpv").arg(&url).spawn();
+                        let _ = engine::spawn(std::process::Command::new("mpv").arg(&url));
                         w.toast("Opening in mpv");
                     }
                     _ => {}
                 }
             }
             "needs-webgpu" => self.offer_webgpu(),
+            "frame-gesture" => self.frame_gesture.set(Some(Instant::now())),
+            "top-gesture" => self.frame_gesture.set(None),
             "needs-chromium" => self.offer_chromium(msg["what"].as_str().unwrap_or("This page")),
             _ => crate::features::page_message(self, msg),
         }

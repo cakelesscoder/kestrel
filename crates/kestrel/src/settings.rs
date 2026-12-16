@@ -64,6 +64,8 @@ pub struct Settings {
     // General
     pub homepage: String,
     pub restore_session: bool,
+    /// Ctrl+Q asks first when several tabs are open.
+    pub confirm_quit: bool,
     /// Keyword of the default engine in `search_engines`.
     pub search_engine: String,
     /// keyword → URL template; `{}` is replaced by the encoded query. `g foo` searches with `g`.
@@ -159,6 +161,7 @@ impl Default for Settings {
         Settings {
             homepage: "kestrel://newtab".into(),
             restore_session: true,
+            confirm_quit: true,
             search_engine: "ddg".into(),
             search_engines: engines,
             download_dir,

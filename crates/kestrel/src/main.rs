@@ -16,6 +16,7 @@ mod import;
 mod internal;
 mod keys;
 mod pdf;
+mod quit;
 mod screenshot;
 mod pip;
 mod session;

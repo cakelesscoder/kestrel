@@ -429,7 +429,7 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
                 });
             }
         }
-        "jseval" | "js" => {
+        "jseval" => {
             if let Some(v) = view {
                 let w = win.clone();
                 v.evaluate_javascript(arg, None, None, gtk::gio::Cancellable::NONE, move |r| {
@@ -465,10 +465,7 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
                 }
             }
         }
-        "quit" => {
-            crate::session::save_now();
-            crate::browser::app().quit();
-        }
+        "quit" => crate::quit::request(win),
         "" => {}
         other => win.toast(&format!("Unknown command: {other}")),
     }

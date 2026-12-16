@@ -116,14 +116,14 @@ fn base_domain(host: &str) -> String {
 /// Open a page in the browser (starting it if needed).
 pub fn open_in_browser(uri: &str) {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("kestrel"));
-    if let Err(e) = std::process::Command::new(exe).arg(uri).spawn() {
+    if let Err(e) = crate::engine::spawn(std::process::Command::new(exe).arg(uri)) {
         eprintln!("kestrel: couldn't open {uri} in the browser: {e}");
     }
 }
 
 pub fn launch(id: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    std::process::Command::new(exe).arg("--app").arg(id).spawn().map(|_| ()).map_err(|e| e.to_string())
+    crate::engine::spawn(std::process::Command::new(exe).arg("--app").arg(id)).map(|_| ()).map_err(|e| e.to_string())
 }
 
 pub fn remove(id: &str) -> Result<(), String> {
@@ -138,7 +138,7 @@ pub fn remove(id: &str) -> Result<(), String> {
 
 fn refresh_launchers() {
     if let Some(dir) = desktop_path("x").parent() {
-        let _ = std::process::Command::new("update-desktop-database").arg(dir).stderr(std::process::Stdio::null()).spawn();
+        let _ = crate::engine::spawn(std::process::Command::new("update-desktop-database").arg(dir).stderr(std::process::Stdio::null()));
     }
 }
 

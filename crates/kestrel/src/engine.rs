@@ -346,15 +346,42 @@ pub fn chromium_browser() -> Option<(&'static str, &'static str)> {
     .find(|(b, _)| gtk::glib::find_program_in_path(b).is_some())
 }
 
+/// Start a program Kestrel doesn't wait for (mpv, another browser, an app window). A thread
+/// reaps it when it exits, so it doesn't linger as a zombie until Kestrel quits.
+pub fn spawn(cmd: &mut std::process::Command) -> std::io::Result<u32> {
+    let mut child = cmd.spawn()?;
+    let pid = child.id();
+    std::thread::Builder::new().name("reap".into()).spawn(move || {
+        let _ = child.wait();
+    })?;
+    Ok(pid)
+}
+
+#[cfg(test)]
+mod spawn_tests {
+    #[test]
+    fn exited_children_are_reaped() {
+        let pid = super::spawn(&mut std::process::Command::new("true")).unwrap();
+        let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
+        for _ in 0..50 {
+            if !proc.exists() {
+                return; // gone, not a zombie
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("child {pid} still exists (zombie?)");
+    }
+}
+
 pub fn open_with(prog: &str, uri: &str) -> Result<(), String> {
-    std::process::Command::new(prog).arg(uri).spawn().map(|_| ()).map_err(|e| format!("Couldn't start {prog}: {e}"))
+    spawn(std::process::Command::new(prog).arg(uri)).map(|_| ()).map_err(|e| format!("Couldn't start {prog}: {e}"))
 }
 
 pub fn open_external(uri: &str) -> Result<String, String> {
     let b = external_browser().ok_or("No other browser found. Set one in Settings → Engine.")?;
     let mut parts = b.split_whitespace();
     let prog = parts.next().unwrap_or_default().to_string();
-    std::process::Command::new(&prog).args(parts).arg(uri).spawn().map_err(|e| format!("Couldn't start {prog}: {e}"))?;
+    spawn(std::process::Command::new(&prog).args(parts).arg(uri)).map_err(|e| format!("Couldn't start {prog}: {e}"))?;
     Ok(prog)
 }
 
