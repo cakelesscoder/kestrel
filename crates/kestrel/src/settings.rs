@@ -76,6 +76,8 @@ pub struct Settings {
     // Tabs & keys
     /// Single-key commands (qutebrowser-style) when not typing in a page.
     pub vim_keys: bool,
+    /// Show an "INSERT" badge while typing in a page (with single-key commands on).
+    pub insert_badge: bool,
     /// Unload tabs not looked at for this many minutes (0 = never).
     pub discard_after_min: u32,
     pub hint_chars: String,
@@ -158,7 +160,8 @@ impl Default for Settings {
             download_dir,
             ask_download_location: false,
             open_pdfs: true,
-            vim_keys: true,
+            vim_keys: false,
+            insert_badge: false,
             discard_after_min: 30,
             hint_chars: "asdfghjkl".into(),
             appearance: Appearance::default(),

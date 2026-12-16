@@ -114,7 +114,7 @@ fn serve(req: &URISchemeRequest) {
     match render(if name.is_empty() { "newtab" } else { name }) {
         Some(html) => finish(req, html.into_bytes(), "text/html"),
         None => {
-            let html = error_page("Unknown page", &format!("There's no page called kestrel://{}", db::html_escape(name)), "", None);
+            let html = error_page("Unknown page", &format!("There's no page called kestrel://{}", db::html_escape(name)), "", &[]);
             finish(req, html.into_bytes(), "text/html");
         }
     }
@@ -128,15 +128,17 @@ fn surface_png(s: &gtk::cairo::Surface) -> Option<Vec<u8>> {
 
 /// A standalone page for load failures (no kestrel:// resources: it's shown under the
 /// failing site's address). The optional button runs `js`.
-pub fn error_page(title: &str, body_html: &str, _uri: &str, button: Option<(&str, &str)>) -> String {
-    let btn = button
+pub fn error_page(title: &str, body_html: &str, _uri: &str, buttons: &[(&str, &str)]) -> String {
+    let btn = buttons
+        .iter()
         .map(|(label, js)| format!("<button onclick=\"{}\">{}</button>", db::html_escape(js), db::html_escape(label)))
-        .unwrap_or_default();
+        .collect::<Vec<_>>()
+        .join(" ");
     format!(
         "<!DOCTYPE html><html><head><meta charset=utf-8><title>{t}</title><style>{theme}{base}\
-         body{{display:flex;align-items:center;justify-content:center;min-height:90vh}}\
-         .err{{max-width:560px;padding:32px}} .err h1{{font-size:26px;margin:0 0 12px}} .err p{{line-height:1.6;color:var(--fg)}} .muted{{color:var(--muted);font-size:13px;word-break:break-all}}</style></head>\
-         <body style='background:var(--bg-solid)'><div class=err><div style='font-size:42px;opacity:.6'>⌁</div><h1>{t}</h1><p>{b}</p>{btn}</div></body></html>",
+         html,body{{background:var(--bg-solid)!important}} body{{display:flex;align-items:center;justify-content:center;min-height:100vh}}\
+         .err{{max-width:560px;padding:32px}} .err h1{{font-size:26px;margin:0 0 12px}} .err p,.err .body{{line-height:1.6;color:var(--fg)}} .muted{{color:var(--muted);font-size:13px;word-break:break-all}} .err ul{{line-height:1.6;color:var(--muted);padding-left:20px}} .err button{{margin-right:6px}}</style></head>\
+         <body><div class=err><div style='font-size:42px;opacity:.6'>⌁</div><h1>{t}</h1><div class=body>{b}</div>{btn}</div></body></html>",
         t = db::html_escape(title),
         b = body_html,
         theme = theme::page_css(),
@@ -215,7 +217,7 @@ pub fn handle_message(tab: &Rc<Tab>, msg: &Value) {
         "newtab" => {
             let top: Vec<Value> = db::top_sites(12).into_iter().map(|e| json!({"url": e.url, "title": e.title})).collect();
             let st = settings::get();
-            Ok(json!({ "top": top, "engine": st.search_engines.get(&st.search_engine), "wallpaper": theme::palette().wallpaper.is_some() && st.appearance.newtab_wallpaper && st.appearance.background == "solid", "private": tab.private }))
+            Ok(json!({ "top": top, "engine": st.search_engines.get(&st.search_engine), "wallpaper": theme::palette().wallpaper.is_some() && st.appearance.newtab_wallpaper && st.appearance.background == "solid", "private": tab.private, "vim": st.vim_keys }))
         }
         "history.list" => {
             let items = db::history(&s("q"), p["limit"].as_i64().unwrap_or(200), p["offset"].as_i64().unwrap_or(0));

@@ -9,6 +9,7 @@ mod containers;
 mod dark;
 mod db;
 mod downloads;
+mod downloads_panel;
 mod engine;
 mod features;
 mod import;

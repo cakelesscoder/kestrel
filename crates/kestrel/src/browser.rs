@@ -251,7 +251,30 @@ impl BrowserWindow {
         new_tab_btn.set_halign(gtk::Align::Center);
         new_tab_btn.style_context().add_class("new-tab-btn");
         new_tab_btn.show();
-        notebook.set_action_widget(&new_tab_btn, gtk::PackType::End);
+        // The button floats over the tab strip just after the last tab. An invisible twin at the
+        // strip's end keeps room for it there, where it stops once the tabs fill the strip.
+        let new_tab_spot = gtk::Button::from_icon_name(Some("list-add-symbolic"), gtk::IconSize::Menu);
+        new_tab_spot.set_relief(gtk::ReliefStyle::None);
+        new_tab_spot.set_valign(gtk::Align::Center);
+        new_tab_spot.set_halign(gtk::Align::Center);
+        new_tab_spot.style_context().add_class("new-tab-btn");
+        new_tab_spot.set_opacity(0.0);
+        new_tab_spot.set_sensitive(false);
+        new_tab_spot.set_can_focus(false);
+        new_tab_spot.show();
+        notebook.set_action_widget(&new_tab_spot, gtk::PackType::End);
+        overlay.add_overlay(&new_tab_btn);
+        {
+            let nb = notebook.clone();
+            let spot = new_tab_spot.clone();
+            let btn = new_tab_btn.clone();
+            overlay.connect_get_child_position(move |ov, child| {
+                if child != btn.upcast_ref::<gtk::Widget>() {
+                    return None;
+                }
+                new_tab_btn_rect(ov, &nb, &spot, &btn)
+            });
+        }
         win.add(&outer);
 
         // Suggestions popover under the address bar
@@ -508,7 +531,7 @@ impl BrowserWindow {
             }
         }));
         self.star.connect_clicked(with!(|me: &Rc<Self>| me.bookmark_popover()));
-        self.downloads_btn.connect_clicked(with!(|me: &Rc<Self>| me.open_in_new_tab("kestrel://downloads", false, None)));
+        self.downloads_btn.connect_clicked(with!(|me: &Rc<Self>| me.show_downloads_panel()));
         let w2 = w.clone();
         self.shield.connect_toggled(move |b| {
             if b.is_active() {
@@ -906,6 +929,7 @@ impl BrowserWindow {
         tab.release_view();
         self.update_tabs_visibility();
         crate::pdf::tab_closed(tab.id);
+        crate::engine::refresh_cookie_exception();
         crate::session::mark_dirty();
     }
 
@@ -1171,12 +1195,16 @@ impl BrowserWindow {
             let t = gtk::Label::new(Some(&s.title));
             t.set_xalign(0.0);
             t.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            // Without a max width, an ellipsized label still asks for its full text's width,
+            // so one long title made the list as wide as the screen.
+            t.set_max_width_chars(1);
             col.pack_start(&t, false, false, 0);
             if !s.sub.is_empty() {
                 let sub = gtk::Label::new(Some(&s.sub));
                 sub.style_context().add_class("sub");
                 sub.set_xalign(0.0);
                 sub.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                sub.set_max_width_chars(1);
                 col.pack_start(&sub, false, false, 0);
             }
             kind.style_context().add_class(&format!("kind-{}", s.kind.to_lowercase()));
@@ -1239,8 +1267,12 @@ impl BrowserWindow {
         }
         Self::fill_list(&self.suggest_list, &out);
         *self.suggestions.borrow_mut() = out;
-        let width = self.url.allocated_width();
+        // Follow the address bar, but never wider than the window; GTK3 popovers keep their
+        // largest size, so drop it and size again each time.
+        let width = self.url.allocated_width().min(self.win.allocated_width() - 32).max(320);
         self.suggest_list.set_size_request(width - 16, -1);
+        self.suggest_pop.set_size_request(-1, -1);
+        self.suggest_pop.queue_resize();
         self.suggest_pop.popup();
         // Popover steals focus in GTK3; keep typing in the entry.
         self.url.grab_focus_without_selecting();
@@ -1383,6 +1415,12 @@ impl BrowserWindow {
     }
 
     // ---------- popovers ----------
+
+    /// The downloads panel, under the downloads button (or the address bar if that's hidden).
+    pub fn show_downloads_panel(self: &Rc<Self>) {
+        let anchor: gtk::Widget = if self.downloads_btn.is_visible() { self.downloads_btn.clone().upcast() } else { self.url.clone().upcast() };
+        crate::downloads_panel::show(self, &anchor);
+    }
 
     fn popover_for(&self, relative: &impl IsA<gtk::Widget>) -> gtk::Popover {
         let p = gtk::Popover::new(Some(relative));
@@ -1938,4 +1976,32 @@ pub fn context_menu(tab: &Rc<Tab>, menu: &ContextMenu, hit: &HitTestResult) {
     }
     let _ = js_str("");
     let _ = engine::WORLD;
+}
+
+/// Where the "+" goes (in `overlay` coordinates): just after the last tab, but no further
+/// than `spot`, its reserved place at the end of the strip. Off-screen when the strip is hidden.
+fn new_tab_btn_rect(overlay: &gtk::Overlay, nb: &gtk::Notebook, spot: &gtk::Button, btn: &gtk::Button) -> Option<gtk::Rectangle> {
+    const GAP: i32 = 4;
+    let sa = spot.allocation();
+    let (w, h) = if sa.width() > 1 { (sa.width(), sa.height()) } else { (btn.preferred_width().1, btn.preferred_height().1) };
+    let hidden = gtk::Rectangle::new(-1000, -1000, w, h);
+    if !nb.shows_tabs() || !spot.is_mapped() {
+        return Some(hidden);
+    }
+    let Some((sx, sy)) = spot.translate_coordinates(overlay, 0, 0) else { return Some(hidden) };
+    let n = nb.n_pages();
+    let last = (n > 0).then(|| nb.nth_page(Some(n - 1))).flatten().and_then(|p| nb.tab_label(&p)).filter(|l| l.is_mapped());
+    let vertical = matches!(nb.tab_pos(), gtk::PositionType::Left | gtk::PositionType::Right);
+    let (mut x, mut y) = (sx, sy);
+    if let Some(l) = last {
+        let la = l.allocation();
+        if let Some((lx, ly)) = l.translate_coordinates(overlay, la.width(), la.height()) {
+            if vertical {
+                y = (ly + GAP).min(sy);
+            } else {
+                x = (lx + GAP).min(sx);
+            }
+        }
+    }
+    Some(gtk::Rectangle::new(x, y, w, h))
 }

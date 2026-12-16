@@ -92,7 +92,7 @@ pub fn started(dl: &Download) {
             db::download_update(id, &path, "running", 0);
         }
         if let Some(w) = browser::active_window() {
-            w.toast(&format!("Downloading {}", Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+            w.show_downloads_panel();
         }
     });
     dl.connect_finished(move |dl| {

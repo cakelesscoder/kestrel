@@ -512,8 +512,8 @@ window.kestrel decoration {{ box-shadow: none; }}
 .kestrel notebook > stack {{ background: transparent; }}
 .kestrel notebook > header > tabs > tab button {{ min-height: 16px; min-width: 16px; padding: 0; margin: 0 0 0 4px; border: none; background: transparent; box-shadow: none; color: {muted}; border-radius: 6px; }}
 .kestrel notebook > header > tabs > tab button:hover {{ background: {hover}; color: {fg}; }}
-.kestrel notebook > header button.new-tab-btn {{ min-height: 22px; min-width: 22px; padding: 2px; margin: 2px 6px; border: none; background: transparent; box-shadow: none; color: {muted}; border-radius: 8px; }}
-.kestrel notebook > header button.new-tab-btn:hover {{ background: {hover}; color: {fg}; }}
+.kestrel notebook > header button.new-tab-btn, .kestrel overlay > button.new-tab-btn {{ min-height: 22px; min-width: 22px; padding: 2px; margin: 2px 6px; border: none; background: transparent; box-shadow: none; color: {muted}; border-radius: 8px; }}
+.kestrel notebook > header button.new-tab-btn:hover, .kestrel overlay > button.new-tab-btn:hover {{ background: {hover}; color: {fg}; }}
 {close_css}
 .kestrel .tab-title {{ font-size: 0.93em; }}
 .kestrel .tab-pinned .tab-title {{ font-size: 0; }}
@@ -541,6 +541,12 @@ popover.kestrel-pop entry {{ background: {s1}; color: {fg}; border: 1px solid {b
 popover.kestrel-pop button.suggested {{ background: {accent}; color: {on_accent}; border: none; }}
 popover.kestrel-pop switch:checked {{ background: {accent}; border-color: {accent}; }}
 popover.kestrel-pop separator {{ background: {border}; }}
+popover.downloads-panel .dl-row {{ padding: 4px 4px 4px 8px; border-radius: {rs}px; }}
+popover.downloads-panel .dl-row:hover {{ background: {hover}; }}
+popover.downloads-panel .dl-row > button:hover {{ background: transparent; }}
+popover.downloads-panel .dl-row > button:disabled label {{ color: {fg}; }}
+popover.downloads-panel progressbar.dl-progress trough {{ min-height: 4px; background: {s1}; border: none; border-radius: 2px; }}
+popover.downloads-panel progressbar.dl-progress progress {{ min-height: 4px; background-image: linear-gradient(to right, {accent}, {accent2}); border: none; border-radius: 2px; }}
 popover.kmenu button {{ border-radius: {rs}px; padding: 6px 10px; min-height: 0; }}
 popover.kmenu .kmenu-quick button {{ padding: 8px 2px 6px; background: {s1}; }}
 popover.kmenu .kmenu-quick button:hover {{ background: {hover}; }}
@@ -743,4 +749,11 @@ pub fn set_niri_blur(mode: &str, strength: Option<u8>) -> Result<String, String>
         }
         Err(e) => Err(restore(e)),
     }
+}
+
+/// The theme's background as an opaque colour: what a web view shows before (or instead of)
+/// a page, so blank and failed loads aren't white.
+pub fn view_bg() -> gtk::gdk::RGBA {
+    let (r, g, b) = palette().bg;
+    gtk::gdk::RGBA::new(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0, 1.0)
 }

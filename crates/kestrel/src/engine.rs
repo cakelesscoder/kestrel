@@ -20,6 +20,36 @@ thread_local! {
     static PRIVATE: RefCell<Option<WebContext>> = const { RefCell::new(None) };
     /// Container contexts (container id → context), made when a container tab first loads.
     static CONTAINERS: RefCell<std::collections::HashMap<String, WebContext>> = RefCell::new(Default::default());
+    /// True while a tab is open on a site the user let use third-party cookies.
+    static COOKIE_EXCEPTION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Sites allowed third-party cookies from a private window (forgotten on exit).
+    static COOKIE_ALLOWED_SESSION: RefCell<std::collections::HashSet<String>> = RefCell::new(Default::default());
+}
+
+/// Whether `host` may use third-party cookies (the user said so in the cookie banner).
+pub fn third_party_allowed(host: &str) -> bool {
+    !host.is_empty()
+        && (crate::db::site_get(host, "third_party_cookies").as_deref() == Some("allow")
+            || COOKIE_ALLOWED_SESSION.with(|s| s.borrow().contains(host)))
+}
+
+/// Let `host` use third-party cookies (remembered unless private).
+pub fn allow_third_party(host: &str, private: bool) {
+    if private {
+        COOKIE_ALLOWED_SESSION.with(|s| s.borrow_mut().insert(host.to_string()));
+    } else {
+        crate::db::site_set(host, "third_party_cookies", Some("allow"));
+    }
+    refresh_cookie_exception();
+}
+
+/// WebKit's cookie policy is per context, not per site: relax it while any tab is on an
+/// allowed site, and block again once none are.
+pub fn refresh_cookie_exception() {
+    let any = crate::browser::all_tabs().iter().any(|t| third_party_allowed(&t.host()));
+    if COOKIE_EXCEPTION.with(|c| c.replace(any)) != any {
+        apply_all_contexts();
+    }
 }
 
 /// Where a container keeps its cookies and site data, and its cache.
@@ -117,9 +147,10 @@ fn configure(ctx: &WebContext) {
 pub fn apply_context_settings(ctx: &WebContext) {
     let s = settings::get();
     if let Some(dm) = ctx.website_data_manager() {
-        dm.set_itp_enabled(s.itp);
+        let exception = COOKIE_EXCEPTION.with(|c| c.get());
+        dm.set_itp_enabled(s.itp && !exception);
         if let Some(cm) = dm.cookie_manager() {
-            cm.set_accept_policy(if s.block_third_party_cookies { CookieAcceptPolicy::NoThirdParty } else { CookieAcceptPolicy::Always });
+            cm.set_accept_policy(if s.block_third_party_cookies && !exception { CookieAcceptPolicy::NoThirdParty } else { CookieAcceptPolicy::Always });
         }
     }
     let langs: Vec<&str> = s.languages.iter().map(String::as_str).collect();

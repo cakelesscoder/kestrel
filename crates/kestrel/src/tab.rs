@@ -260,6 +260,8 @@ impl Tab {
             None => b.web_context(&ctx),
         };
         let view = b.build();
+        // Until a page commits, show the theme's background rather than WebKit's white.
+        view.set_background_color(&crate::theme::view_bg());
         view.set_vexpand(true);
         view.set_hexpand(true);
         view.set_zoom_level(settings::get().default_zoom);
@@ -410,7 +412,7 @@ impl Tab {
             Some("HINT")
         } else if self.passthrough.get() {
             Some("PASSTHROUGH")
-        } else if self.insert.get() && settings::get().vim_keys {
+        } else if self.insert.get() && settings::get().vim_keys && settings::get().insert_badge {
             Some("INSERT")
         } else {
             None
@@ -552,12 +554,10 @@ impl Tab {
                     db::html_escape(&tls_flags_text(flags))
                 ),
                 uri,
-                Some(("Go back", "history.back()")),
+                &[("Go back", "history.back()")],
             );
             let _ = cert;
-            t.alt_pending.set(true);
-            v.load_alternate_html(&html, uri, None);
-            let _ = t;
+            t.show_error_html(v, &html, uri);
             true
         });
 
@@ -647,10 +647,8 @@ impl Tab {
                 webkit2gtk::WebProcessTerminationReason::ExceededMemoryLimit => "it used too much memory",
                 _ => "it crashed",
             };
-            let html = crate::internal::error_page("This page stopped", &format!("The page's process ended because {why}."), &uri, Some(("Reload", "location.reload()")));
-            t.alt_pending.set(true);
-            v.load_alternate_html(&html, &uri, None);
-            let _ = t;
+            let html = crate::internal::error_page("This page stopped", &format!("The page's process ended because {why}."), &uri, &[("Reload", "location.reload()")]);
+            t.show_error_html(v, &html, &uri);
         });
 
         // Messages from the page helper (isolated world).
@@ -687,21 +685,23 @@ impl Tab {
 
     /// Offer to open a WebGPU page in a browser that has it (once per page).
 /// Pages that won't run with Kestrel's privacy settings (claude.ai artifacts need third-party
-/// cookies and storage in their frame); offer a Chrome-family browser.
+/// cookies and storage in their frame); offer to allow them for this site.
     pub fn offer_chromium(self: &Rc<Self>, what: &str) {
-        if self.gpu_offered.replace(true) {
+        let host = self.host();
+        if self.gpu_offered.replace(true) || engine::third_party_allowed(&host) {
             return;
         }
-        let uri = self.uri();
-        match engine::chromium_browser() {
-            Some((prog, name)) => self.infobar(
-                &format!("{what} needs third-party cookies, which Kestrel blocks to stop tracking. Open it in {name}?"),
-                vec![(format!("Open in {name}"), true, Box::new(move || {
-                    let _ = engine::open_with(prog, &uri);
-                }))],
-            ),
-            None => self.infobar(&format!("{what} needs third-party cookies, which Kestrel blocks to stop tracking (Settings → Privacy)."), vec![]),
-        }
+        let w = Rc::downgrade(self);
+        let private = self.private;
+        self.infobar(
+            &format!("{what} needs third-party cookies, which Kestrel blocks to stop tracking."),
+            vec![("Allow cookies".into(), true, Box::new(move || {
+                engine::allow_third_party(&host, private);
+                if let Some(v) = w.upgrade().and_then(|t| t.view()) {
+                    v.reload();
+                }
+            }))],
+        );
     }
 
     pub fn offer_webgpu(self: &Rc<Self>) {
@@ -788,8 +788,13 @@ impl Tab {
                 self.hinting.set(false);
                 self.show_badge();
                 crate::dark::on_committed(self, v, &uri);
+                if alt && !self.reader.get() {
+                    // Our error pages: no white behind them.
+                    v.set_background_color(&crate::theme::view_bg());
+                }
                 let passthrough = db::site_get(&host, "passthrough").is_some_and(|v| v == "1");
                 self.passthrough.set(passthrough);
+                engine::refresh_cookie_exception();
             }
             LoadEvent::Finished => {
                 let p = crate::theme::palette();
@@ -817,6 +822,12 @@ impl Tab {
         }
     }
 
+    fn show_error_html(&self, v: &WebView, html: &str, uri: &str) {
+        self.alt_pending.set(true);
+        v.set_background_color(&crate::theme::view_bg());
+        v.load_alternate_html(html, uri, None);
+    }
+
     fn load_failed(self: &Rc<Self>, v: &WebView, uri: &str, err: &glib::Error) -> bool {
         if err.matches(webkit2gtk::NetworkError::Cancelled)
             || err.matches(webkit2gtk::PolicyError::FrameLoadInterruptedByPolicyChange)
@@ -824,35 +835,62 @@ impl Tab {
         {
             return false;
         }
-        // HTTPS-only: the upgraded address didn't answer — offer the plain one.
-        let upgraded = self.upgraded.borrow().clone();
-        if let Some(orig) = upgraded.filter(|o| o.replacen("http://", "https://", 1) == uri) {
-            let host = engine::host_of(&orig);
+        let host = engine::host_of(uri);
+        let h = format!("<b>{}</b>", db::html_escape(&host));
+        let kind = LoadErrorKind::of(err);
+        let details = format!(
+            "<p class=muted>{} · {}</p>",
+            db::html_escape(err.message()),
+            db::html_escape(uri)
+        );
+        let retry = ("Try again", "location.reload()");
+
+        // An HTTPS address that didn't work where plain HTTP might: one that HTTPS-only mode
+        // upgraded (any failure but a missing server), or one whose server answered in plain
+        // HTTP. Offer the HTTP version, like other browsers' HTTPS-first modes.
+        let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
+        let upgraded = self.upgraded.borrow().clone().filter(|o| same(&o.replacen("http://", "https://", 1), uri));
+        let http_url = match (&upgraded, kind) {
+            (_, LoadErrorKind::NotFound) => None,
+            (Some(orig), _) => Some(orig.clone()),
+            (None, LoadErrorKind::NotHttps) if uri.starts_with("https://") => Some(uri.replacen("https://", "http://", 1)),
+            _ => None,
+        };
+        if let Some(http_url) = http_url {
+            // The "allow-http" message is only accepted for this exact address.
+            *self.upgraded.borrow_mut() = Some(http_url.clone());
+            let continue_js = format!(
+                "window.webkit.messageHandlers.kestrelInternal.postMessage({{cmd:'allow-http',host:{},url:{}}})",
+                js_str(&host),
+                js_str(&http_url)
+            );
+            let (title, why) = if kind == LoadErrorKind::NotHttps {
+                (
+                    "This site doesn't support HTTPS",
+                    format!("{h} answered in plain HTTP, not HTTPS. That's normal for self-hosted apps and devices on a home network, which often only serve HTTP on their port."),
+                )
+            } else {
+                (
+                    "No secure version of this site",
+                    format!("Kestrel tried {h} over HTTPS first (HTTPS-only mode), but {}.", kind.reason()),
+                )
+            };
             let html = crate::internal::error_page(
-                "No secure version of this site",
+                title,
                 &format!(
-                    "<b>{}</b> didn't answer over HTTPS ({}). The plain HTTP version can be read or changed by anyone on the network.",
-                    db::html_escape(&host),
-                    db::html_escape(err.message())
+                    "<p>{why}</p><p>You can continue to the HTTP version. Its traffic isn't encrypted, so anyone on the network could read or change it.{}</p>{details}",
+                    if self.private { String::new() } else { format!(" Kestrel will remember your choice for {}.", db::html_escape(&host)) }
                 ),
                 uri,
-                Some((
-                    "Continue to HTTP site",
-                    &format!("window.webkit.messageHandlers.kestrelInternal.postMessage({{cmd:'allow-http',host:{},url:{}}})", js_str(&host), js_str(&orig)),
-                )),
+                &[("Continue to HTTP site", &continue_js), ("Go back", "history.back()")],
             );
-            self.alt_pending.set(true);
-            v.load_alternate_html(&html, uri, None);
+            self.show_error_html(v, &html, uri);
             return true;
         }
-        let html = crate::internal::error_page(
-            "Can't open this page",
-            &format!("{}<br><span class=muted>{}</span>", db::html_escape(err.message()), db::html_escape(uri)),
-            uri,
-            Some(("Try again", "location.reload()")),
-        );
-        self.alt_pending.set(true);
-            v.load_alternate_html(&html, uri, None);
+
+        let (title, body) = kind.explain(&h);
+        let html = crate::internal::error_page(title, &format!("{body}{details}"), uri, &[retry]);
+        self.show_error_html(v, &html, uri);
         true
     }
 
@@ -1122,14 +1160,127 @@ pub fn js_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
+/// Why a page failed to load, in the terms an error page explains.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LoadErrorKind {
+    /// The name didn't resolve.
+    NotFound,
+    Refused,
+    TimedOut,
+    Unreachable,
+    Reset,
+    /// The server answered, but not in TLS (an HTTP-only port asked for HTTPS).
+    NotHttps,
+    Other,
+}
+
+impl LoadErrorKind {
+    fn of(err: &glib::Error) -> Self {
+        use gtk::gio::{IOErrorEnum as Io, ResolverError, TlsError};
+        if err.kind::<ResolverError>().is_some() {
+            return Self::NotFound;
+        }
+        if matches!(err.kind::<TlsError>(), Some(TlsError::NotTls | TlsError::Misc)) {
+            return Self::NotHttps;
+        }
+        match err.kind::<Io>() {
+            Some(Io::ConnectionRefused) => return Self::Refused,
+            Some(Io::TimedOut) => return Self::TimedOut,
+            Some(Io::HostUnreachable | Io::NetworkUnreachable) => return Self::Unreachable,
+            Some(Io::BrokenPipe) => return Self::Reset,
+            _ => {}
+        }
+        // WebKit often passes the network library's error on as text only.
+        let m = err.message().to_ascii_lowercase();
+        if m.contains("resolve") || m.contains("name or service not known") || m.contains("no address") {
+            Self::NotFound
+        } else if m.contains("tls packet") || m.contains("not tls") || m.contains("tls handshake") || m.contains("wrong version") {
+            Self::NotHttps
+        } else if m.contains("refused") {
+            Self::Refused
+        } else if m.contains("timed out") || m.contains("timeout") {
+            Self::TimedOut
+        } else if m.contains("unreachable") {
+            Self::Unreachable
+        } else if m.contains("reset") || m.contains("closed") || m.contains("broken pipe") {
+            Self::Reset
+        } else {
+            Self::Other
+        }
+    }
+
+    /// Finishes "…, but {reason}."
+    fn reason(self) -> &'static str {
+        match self {
+            Self::NotFound => "the server couldn't be found",
+            Self::Refused => "it refused the connection",
+            Self::TimedOut => "it took too long to respond",
+            Self::Unreachable => "it couldn't be reached",
+            Self::Reset => "the connection was cut off",
+            Self::NotHttps => "it didn't answer in HTTPS",
+            Self::Other => "the connection failed",
+        }
+    }
+
+    /// Title and explanation (HTML; `h` is the escaped, bolded host).
+    fn explain(self, h: &str) -> (&'static str, String) {
+        let tips = |items: &[&str]| format!("<ul>{}</ul>", items.iter().map(|i| format!("<li>{i}</li>")).collect::<String>());
+        match self {
+            Self::NotFound => (
+                "Can't find this site",
+                format!(
+                    "<p>Kestrel couldn't find the server for {h}.</p>{}",
+                    tips(&["Check the address for typos.", "Check your internet connection or DNS.", "If it's on your home network or Tailscale, make sure that's connected."])
+                ),
+            ),
+            Self::Refused => (
+                "This site refused to connect",
+                format!(
+                    "<p>{h} is reachable, but nothing accepted the connection.</p>{}",
+                    tips(&["The site or app may not be running.", "Check the port number in the address.", "It may only be serving HTTP or HTTPS, not both."])
+                ),
+            ),
+            Self::TimedOut => (
+                "This site took too long to respond",
+                format!(
+                    "<p>{h} didn't answer in time.</p>{}",
+                    tips(&["The server may be down or overloaded.", "A firewall or VPN may be blocking it.", "Check your internet connection."])
+                ),
+            ),
+            Self::Unreachable => (
+                "Can't reach this site",
+                format!(
+                    "<p>There's no network route to {h}.</p>{}",
+                    tips(&["Check you're connected to the internet.", "If it's on a private network or Tailscale, make sure that's connected."])
+                ),
+            ),
+            Self::Reset => (
+                "The connection was reset",
+                format!("<p>The connection to {h} was cut off while the page loaded.</p>{}", tips(&["Try again in a moment.", "A firewall, proxy or VPN may be interfering."])),
+            ),
+            Self::NotHttps => (
+                "This site can't provide a secure connection",
+                format!("<p>{h} sent a response that isn't HTTPS. It probably only serves plain HTTP at this address.</p>"),
+            ),
+            Self::Other => ("Can't open this page", format!("<p>Kestrel couldn't load {h}.</p>")),
+        }
+    }
+}
+
 pub fn is_local_host(host: &str) -> bool {
     host == "localhost"
+        // Tailscale: traffic inside a tailnet is already encrypted end to end.
+        || host.ends_with(".ts.net")
         || host.ends_with(".local")
         || host.ends_with(".lan")
         || host.ends_with(".home.arpa")
         || host.ends_with(".internal")
         || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
-            std::net::IpAddr::V4(v) => v.is_private() || v.is_loopback() || v.is_link_local(),
+            std::net::IpAddr::V4(v) => {
+                // 100.64.0.0/10: carrier-grade NAT, which Tailscale uses for its addresses.
+                let cgnat = v.octets()[0] == 100 && (v.octets()[1] & 0xc0) == 64;
+                v.is_private() || v.is_loopback() || v.is_link_local() || cgnat
+            }
             std::net::IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00,
         })
         || !host.contains('.')

@@ -24,7 +24,7 @@ kbd{font:11px ui-monospace,monospace;background:var(--surface2);border-radius:5p
 </div>
 <div class=tiles id=tiles></div>
 <div class=private id=priv hidden>🕶️ <b>Private window.</b> Nothing from this window is saved — no history, cookies, or cache once it closes. Downloads and bookmarks you make are kept.</div>
-<div class=hint><kbd>Ctrl K</kbd> commands · <kbd>f</kbd> follow links · <kbd>?</kbd> all shortcuts</div>
+<div class=hint id=hint><kbd>Ctrl K</kbd> commands</div>
 <script>
 const tick = () => {
   const d = new Date();
@@ -36,6 +36,7 @@ K.$('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target
 K.call('newtab').then((d) => {
   if (d.wallpaper) { const bg = K.$('#bg'); const img = new Image(); img.onload = () => { bg.style.backgroundImage = 'url(kestrel://newtab/wallpaper)'; bg.classList.add('on'); }; img.src = 'kestrel://newtab/wallpaper'; }
   if (d.private) K.$('#priv').hidden = false;
+  if (d.vim) K.$('#hint').innerHTML += ' · <kbd>f</kbd> follow links · <kbd>?</kbd> all shortcuts';
   const seen = new Set(); K.$('#tiles').innerHTML = d.top.filter((s) => { const k = s.title || s.url; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 12).map((s) => `<a class=tile href="#" data-url="${K.esc(s.url)}" title="${K.esc(s.title || s.url)}">${K.icon(s.url)}<span>${K.esc(s.title || K.host(s.url))}</span></a>`).join('');
 });
 </script>
