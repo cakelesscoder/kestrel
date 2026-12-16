@@ -525,7 +525,7 @@ window.kestrel decoration {{ box-shadow: none; }}
 .kestrel .findbar {{ background: {toolbar_bg}; padding: 4px 8px; border-top: 1px solid {border}; }}
 .kestrel .findbar entry {{ background: {s2}; color: {fg}; border: none; border-radius: {rs}px; box-shadow: none; }}
 .kestrel .findbar button, .kestrel .findbar label {{ background: transparent; border: none; box-shadow: none; color: {fg}; }}
-.kestrel .palette {{ background: {popup}; border: 1px solid {border}; border-radius: {r}px; padding: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.45); }}
+.kestrel .palette {{ background: {popup}; border: 1px solid {border}; border-radius: {r}px; padding: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.45); }}
 .kestrel .palette entry {{ background: {s1}; color: {fg}; border: none; border-radius: {rs}px; min-height: 36px; box-shadow: none; caret-color: {accent}; font-size: 1.1em; }}
 .kestrel .palette list, .kestrel .suggest list {{ background: transparent; }}
 .kestrel .palette row, .kestrel .suggest row {{ background: transparent; color: {fg}; border-radius: {rs}px; padding: 5px 8px; }}
@@ -564,7 +564,7 @@ popover.kmenu .kmenu-zoom button {{ padding: 5px 8px; }}
 .kestrel .infobar {{ background-color: {toolbar_bg}; background-image: linear-gradient(to right, {accent_soft}, {accent2_soft}); color: {fg}; padding: 6px 10px; border-bottom: 1px solid {border}; }}
 .kestrel .infobar button {{ background: {s1}; color: {fg}; border: none; box-shadow: none; border-radius: {rs}px; padding: 3px 12px; }}
 .kestrel .infobar button.suggested {{ background: {accent}; color: {on_accent}; }}
-.kestrel .toast {{ background: {popup}; color: {fg}; border-radius: {r}px; padding: 8px 16px; border: 1px solid {border}; box-shadow: 0 6px 24px rgba(0,0,0,.35); }}
+.kestrel .toast {{ background: {popup}; color: {fg}; border-radius: {r}px; padding: 8px 16px; border: 1px solid {border}; box-shadow: 0 4px 16px rgba(0,0,0,.35); }}
 .kestrel scrollbar {{ background: transparent; border: none; }}
 .kestrel scrollbar slider {{ background: {muted}; min-width: 6px; min-height: 6px; border-radius: 6px; }}
 "#,

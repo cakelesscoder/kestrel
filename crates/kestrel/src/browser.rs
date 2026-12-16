@@ -209,9 +209,14 @@ impl BrowserWindow {
         palette.set_transition_type(gtk::RevealerTransitionType::Crossfade);
         palette.set_halign(gtk::Align::Center);
         palette.set_valign(gtk::Align::Start);
-        palette.set_margin_top(60);
+        palette.set_margin_top(36);
         let pbox = gtk::Box::new(gtk::Orientation::Vertical, 6);
         pbox.style_context().add_class("palette");
+        // Room for the shadow: GTK clips it to the widget, which drew grey edges.
+        pbox.set_margin_top(24);
+        pbox.set_margin_start(28);
+        pbox.set_margin_end(28);
+        pbox.set_margin_bottom(36);
         pbox.set_size_request(680, -1);
         let palette_entry = gtk::Entry::new();
         palette_entry.set_placeholder_text(Some("Command, tab, bookmark, history or address…"));
@@ -230,12 +235,17 @@ impl BrowserWindow {
         let toast_rev = gtk::Revealer::new();
         toast_rev.set_halign(gtk::Align::Center);
         toast_rev.set_valign(gtk::Align::End);
-        toast_rev.set_margin_bottom(28);
+        toast_rev.set_margin_bottom(4);
         toast_rev.set_transition_type(gtk::RevealerTransitionType::Crossfade);
         let toast_label = gtk::Label::new(None);
         toast_label.style_context().add_class("toast");
         toast_label.set_line_wrap(true);
         toast_label.set_max_width_chars(80);
+        // Room for the shadow inside the revealer (it clips).
+        toast_label.set_margin_start(24);
+        toast_label.set_margin_end(24);
+        toast_label.set_margin_top(12);
+        toast_label.set_margin_bottom(24);
         toast_rev.add(&toast_label);
 
         let overlay = gtk::Overlay::new();
@@ -1389,6 +1399,11 @@ impl BrowserWindow {
         let room = (self.win.allocated_height() - below).max(above) - 40;
         self.suggest_scroll.set_max_content_height(room.clamp(120, 560));
         self.suggest_scroll.vadjustment().set_value(0.0);
+        // Open towards the page: up when the bar is at the bottom.
+        let pos = if self.win.allocated_height() - below < above { gtk::PositionType::Top } else { gtk::PositionType::Bottom };
+        if self.suggest_pop.position() != pos {
+            self.suggest_pop.set_position(pos);
+        }
         self.suggest_pop.set_size_request(-1, -1);
         self.suggest_pop.queue_resize();
         if !self.suggest_pop.is_visible() {
