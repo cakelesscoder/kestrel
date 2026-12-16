@@ -755,6 +755,14 @@ impl Tab {
         let uri = v.uri().map(|u| u.to_string()).unwrap_or_default();
         match ev {
             LoadEvent::Started => {
+                // A page-script redirect of the tab (decide_policy couldn't tell it from a
+                // frame's navigation): HTTPS-only, tracking parameters and per-site settings now.
+                if let Some(to) = self.https_upgrade(&uri).or_else(|| crate::blocker::clean_url(&uri).filter(|c| *c != uri)) {
+                    v.stop_loading();
+                    v.load_uri(&to);
+                    return;
+                }
+                self.apply_site_settings(v, &engine::host_of(&uri));
                 // The user agent follows the page's site (only the main frame gets here). WebKit
                 // already sent this request with the old one, so send it again if it changed.
                 if let Some(ws) = webkit2gtk::WebViewExt::settings(v) {
@@ -769,6 +777,10 @@ impl Tab {
                 self.translated.set(false);
                 self.gpu_offered.set(false);
                 self.reader.set(self.reader_pending.replace(false));
+            }
+            LoadEvent::Redirected => {
+                // The server sent the tab to another site: its settings apply.
+                self.apply_site_settings(v, &engine::host_of(&uri));
             }
             LoadEvent::Committed => {
                 let internal = uri.starts_with("kestrel:");
@@ -930,7 +942,18 @@ impl Tab {
                         return true;
                     }
                 }
-                let s = settings::get();
+                // Frames navigate through here too, and WebKit doesn't say which frame it is.
+                // Steps that redirect the whole tab or switch its settings only run for
+                // navigations that are surely the tab's own: one Kestrel started (the view
+                // already shows its address) or one the user made. Otherwise an iframe (an ad,
+                // an embed) could take the tab to its address. Page-script redirects of the
+                // tab get their settings and HTTPS upgrade in load_changed (Started) instead.
+                let own = v.uri().is_some_and(|u| u == uri) || action.is_user_gesture();
+                if !own {
+                    let host = self.settings_host.borrow().clone();
+                    decision.use_with_policies(&engine::website_policies(&host));
+                    return true;
+                }
                 // Sites marked to open in another browser (WebGPU, DRM…).
                 let target_host = engine::host_of(&uri);
                 if !target_host.is_empty() && db::site_get(&target_host, "external").as_deref() == Some("1") && !nd.frame_name().is_some_and(|f| !f.is_empty()) {
@@ -967,32 +990,16 @@ impl Tab {
                         return true;
                     }
                 }
-                if s.https_only && uri.starts_with("http://") {
-                    let host = engine::host_of(&uri);
-                    if !is_local_host(&host) && db::site_get(&host, "http_ok").is_none() {
-                        decision.ignore();
-                        *self.upgraded.borrow_mut() = Some(uri.clone());
-                        v.load_uri(&uri.replacen("http://", "https://", 1));
-                        return true;
-                    }
+                if let Some(https) = self.https_upgrade(&uri) {
+                    decision.ignore();
+                    v.load_uri(&https);
+                    return true;
                 }
+                // Form posts can't be re-sent: remember them for the user-agent check in load_changed.
+                self.form_nav.set(matches!(action.navigation_type(), webkit2gtk::NavigationType::FormSubmitted | webkit2gtk::NavigationType::FormResubmitted));
                 // Per-site settings follow the main-frame host.
                 let host = engine::host_of(&uri);
-                if *self.settings_host.borrow() != host {
-                    if let Some(ws) = webkit2gtk::WebViewExt::settings(v) {
-                        engine::apply_view_settings_except_ua(&ws, &host);
-                        // Form posts can't be re-sent: remember them for the user-agent check below.
-                        self.form_nav.set(matches!(action.navigation_type(), webkit2gtk::NavigationType::FormSubmitted | webkit2gtk::NavigationType::FormResubmitted));
-                    }
-                    *self.settings_host.borrow_mut() = host.clone();
-                    if let Some(ucm) = self.ucm() {
-                        let off = db::site_get(&host, "adblock").is_some_and(|v| v == "0");
-                        if off != self.blocker_off.get() {
-                            self.blocker_off.set(off);
-                            crate::blocker::set_enabled(&ucm, !off);
-                        }
-                    }
-                }
+                self.apply_site_settings(v, &host);
                 decision.use_with_policies(&engine::website_policies(&host));
                 true
             }
@@ -1013,6 +1020,37 @@ impl Tab {
                 false
             }
             _ => false,
+        }
+    }
+
+    /// HTTPS-only: the HTTPS address to load instead of a plain-HTTP one.
+    fn https_upgrade(&self, uri: &str) -> Option<String> {
+        if !settings::get().https_only || !uri.starts_with("http://") {
+            return None;
+        }
+        let host = engine::host_of(uri);
+        if is_local_host(&host) || http_allowed(&host) {
+            return None;
+        }
+        *self.upgraded.borrow_mut() = Some(uri.to_string());
+        Some(uri.replacen("http://", "https://", 1))
+    }
+
+    /// Switch the view's per-site settings (JavaScript, WebRTC, ad blocking…) to `host`'s.
+    fn apply_site_settings(&self, v: &WebView, host: &str) {
+        if *self.settings_host.borrow() == host {
+            return;
+        }
+        if let Some(ws) = webkit2gtk::WebViewExt::settings(v) {
+            engine::apply_view_settings_except_ua(&ws, host);
+        }
+        *self.settings_host.borrow_mut() = host.to_string();
+        if let Some(ucm) = self.ucm() {
+            let off = db::site_get(host, "adblock").is_some_and(|v| v == "0");
+            if off != self.blocker_off.get() {
+                self.blocker_off.set(off);
+                crate::blocker::set_enabled(&ucm, !off);
+            }
         }
     }
 
@@ -1312,4 +1350,22 @@ fn tls_flags_text(f: gtk::gio::TlsCertificateFlags) -> String {
         v.push("certificate error");
     }
     v.join(", ")
+}
+
+thread_local! {
+    /// Hosts allowed plain HTTP from a private window (forgotten on exit).
+    static HTTP_OK_SESSION: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
+}
+
+/// The user chose "Continue to HTTP site" for `host` (remembered unless private).
+pub fn allow_http(host: &str, private: bool) {
+    if private {
+        HTTP_OK_SESSION.with(|s| s.borrow_mut().insert(host.to_string()));
+    } else {
+        db::site_set(host, "http_ok", Some("1"));
+    }
+}
+
+fn http_allowed(host: &str) -> bool {
+    HTTP_OK_SESSION.with(|s| s.borrow().contains(host)) || db::site_get(host, "http_ok").is_some()
 }

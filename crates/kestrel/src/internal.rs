@@ -182,9 +182,7 @@ pub fn handle_message(tab: &Rc<Tab>, msg: &Value) {
     // Error-page button for HTTPS-only ("continue to HTTP"): has `cmd`, no id.
     if msg["cmd"] == "allow-http" {
         if let (Some(h), Some(u)) = (msg["host"].as_str(), msg["url"].as_str()) {
-            if !tab.private {
-                db::site_set(h, "http_ok", Some("1"));
-            }
+            crate::tab::allow_http(h, tab.private);
             tab.load(u);
         }
         return;
