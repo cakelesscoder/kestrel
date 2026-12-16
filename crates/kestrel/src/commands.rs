@@ -32,6 +32,7 @@ const LIST: &[Cmd] = &[
     Cmd { name: "palette", title: "Command palette", keys: "Ctrl+K  :" },
     Cmd { name: "find", title: "Find in page", keys: "Ctrl+F  /" },
     Cmd { name: "translate", title: "Translate page", keys: "Ctrl+Shift+L" },
+    Cmd { name: "translate-options", title: "Translation options for this page", keys: "" },
     Cmd { name: "reader", title: "Reader view", keys: "Ctrl+Alt+R" },
     Cmd { name: "dark", title: "Dark mode on this site (on / off)", keys: "" },
     Cmd { name: "pip", title: "Picture-in-picture (pop the video out)", keys: "Ctrl+Alt+P" },
@@ -191,6 +192,11 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
         "translate" => {
             if let Some(t) = tab {
                 crate::features::translate(&t, if arg.is_empty() { None } else { Some(arg) });
+            }
+        }
+        "translate-options" => {
+            if let Some(t) = tab {
+                crate::translate::options(&t);
             }
         }
         "reader" => {

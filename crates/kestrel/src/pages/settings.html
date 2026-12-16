@@ -70,6 +70,8 @@ const sections = [
   ['language', 'Language & translation', [
     ['languages', 'list', 'Preferred languages for websites', 'Comma-separated, most preferred first, e.g. <code>en-AU, en, de</code>'],
     ['spellcheck', 'bool', 'Check spelling while typing'],
+    ['auto_translate', 'bool', 'Translate pages automatically', 'Pages in another language are translated as they load, with a button in the address bar to show the original. Your preferred languages above are left alone.'],
+    ['never_translate', 'list', 'Never translate these languages', 'Language codes, comma-separated, e.g. <code>de, fr</code>. The translate button can still translate them.'],
     ['translate_target', 'lang', 'Translate pages into', 'Translation runs on this computer with Firefox\'s translation models (downloaded once per language pair, ~40 MB). Pages are never sent anywhere.'],
     ['translate_endpoint', 'text', 'LibreTranslate server (optional)', 'Used only for language pairs without an on-device model, e.g. one on your own NAS.'],
   ]],
@@ -115,7 +117,7 @@ const ctl = ([k, type, label, desc = '', opts]) => {
 };
 const EMPTY_SITES = '<div class=empty>No site exceptions yet. Use the shield button in the toolbar.</div>';
 // "javascript = 0" → "JavaScript: off".
-const SITE_KEYS = { adblock: 'Ad and tracker blocking', javascript: 'JavaScript', webrtc: 'WebRTC', passthrough: 'Keys go to the page', external: 'Opens in other browser', autoplay: 'Autoplay', dark: 'Dark mode', zoom: 'Zoom', http_ok: 'Plain HTTP allowed', third_party_cookies: 'Third-party cookies', user_agent: 'User agent', perm_location: 'Location', perm_notifications: 'Notifications', perm_camera: 'Camera', perm_mic: 'Microphone', perm_camera_mic: 'Camera and microphone' };
+const SITE_KEYS = { adblock: 'Ad and tracker blocking', javascript: 'JavaScript', webrtc: 'WebRTC', passthrough: 'Keys go to the page', external: 'Opens in other browser', autoplay: 'Autoplay', dark: 'Dark mode', zoom: 'Zoom', http_ok: 'Plain HTTP allowed', third_party_cookies: 'Third-party cookies', user_agent: 'User agent', perm_location: 'Location', perm_notifications: 'Notifications', perm_camera: 'Camera', perm_mic: 'Microphone', perm_camera_mic: 'Camera and microphone', translate: 'Translation' };
 const siteText = (k, v) => {
   if (k.startsWith('storage_access:')) return `Cookies for ${K.esc(k.slice(15))}: ${v === 'allow' ? 'allowed' : 'blocked'}`;
   const name = SITE_KEYS[k] || k.replace(/^perm_/, '').replace(/_/g, ' ');

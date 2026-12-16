@@ -105,7 +105,43 @@ pub fn language_name(code: &str) -> String {
         "zh-Hans" => "Chinese (Simplified)".into(),
         "zh-Hant" => "Chinese (Traditional)".into(),
         "nb" => "Norwegian Bokmål".into(),
-        _ => fxtranslate::lang::display_name(code).to_string(),
+        _ => {
+            let n = fxtranslate::lang::display_name(code);
+            if n != code {
+                return n.to_string();
+            }
+            // Languages page detection knows but no Firefox model covers.
+            match code {
+                "la" => "Latin",
+                "eo" => "Esperanto",
+                "yi" => "Yiddish",
+                "jv" => "Javanese",
+                "am" => "Amharic",
+                "ka" => "Georgian",
+                "hy" => "Armenian",
+                "mr" => "Marathi",
+                "kn" => "Kannada",
+                "ne" => "Nepali",
+                "pa" => "Punjabi",
+                "si" => "Sinhala",
+                "km" => "Khmer",
+                "my" => "Burmese",
+                "tk" => "Turkmen",
+                "ak" => "Akan",
+                "zu" => "Zulu",
+                "sn" => "Shona",
+                "af" => "Afrikaans",
+                "or" => "Odia",
+                "tl" => "Tagalog",
+                "ur" => "Urdu",
+                "gu" => "Gujarati",
+                "be" => "Belarusian",
+                "az" => "Azerbaijani",
+                "uz" => "Uzbek",
+                _ => code,
+            }
+            .to_string()
+        }
     }
 }
 

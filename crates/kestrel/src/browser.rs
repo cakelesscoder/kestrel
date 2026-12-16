@@ -1044,6 +1044,7 @@ impl BrowserWindow {
         self.sync_progress(&tab);
         tab.show_badge();
         crate::containers::sync_pill(&self.url_holder, &tab);
+        crate::translate::sync_button(&self.url_holder, &tab);
     }
 
     pub fn focus_url(&self) {

@@ -116,6 +116,10 @@ pub struct Settings {
     pub translate_target: String,
     /// Optional LibreTranslate-compatible endpoint used when no on-device model fits.
     pub translate_endpoint: String,
+    /// Translate pages in other languages as they load (into `translate_target`).
+    pub auto_translate: bool,
+    /// Language codes ("de", "fr" …) never translated automatically.
+    pub never_translate: Vec<String>,
 
     // Engine
     /// "on-demand" | "always" | "never"
@@ -186,6 +190,8 @@ impl Default for Settings {
             spellcheck: true,
             translate_target: "en".into(),
             translate_endpoint: String::new(),
+            auto_translate: true,
+            never_translate: Vec::new(),
             hardware_acceleration: "on-demand".into(),
             developer_tools: true,
             external_browser: String::new(),
