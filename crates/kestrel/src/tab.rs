@@ -509,6 +509,14 @@ impl Tab {
                 win.tab_progress(&t);
             }
         });
+        // A load that turns into a download ends without a last progress change.
+        let w = weak.clone();
+        view.connect_is_loading_notify(move |_| {
+            let Some(t) = w.upgrade() else { return };
+            if let Some(win) = t.window() {
+                win.tab_progress(&t);
+            }
+        });
         let w = weak.clone();
         view.connect_favicon_notify(move |v| {
             let Some(t) = w.upgrade() else { return };

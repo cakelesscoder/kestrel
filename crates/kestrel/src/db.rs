@@ -93,26 +93,57 @@ pub fn history(query: &str, limit: i64, offset: i64) -> Vec<Entry> {
 }
 
 /// Suggestions for the address bar: every word must match URL or title; ranked by
-/// typed count, visits and recency (frecency-ish).
-pub fn suggest(query: &str, limit: i64) -> Vec<Entry> {
-    let words: Vec<String> = query.split_whitespace().map(|w| format!("%{}%", like_escape(w))).take(6).collect();
-    if words.is_empty() {
-        return Vec::new();
+/// typed count, visits and recency (frecency-ish), with sites whose address starts with
+/// the first word ("git" → github.com) first. Run through `suggest_bg`.
+fn suggest_on(c: &Connection, query: &str, limit: i64) -> rusqlite::Result<Vec<Entry>> {
+    let raw: Vec<String> = query.split_whitespace().map(like_escape).take(6).collect();
+    if raw.is_empty() {
+        return Ok(Vec::new());
     }
-    let cond = (1..=words.len()).map(|i| format!("(url LIKE ?{i} ESCAPE '\\' OR title LIKE ?{i} ESCAPE '\\')")).collect::<Vec<_>>().join(" AND ");
+    let mut args: Vec<String> = raw.iter().map(|w| format!("%{w}%")).collect();
+    let cond = (1..=args.len()).map(|i| format!("(url LIKE ?{i} ESCAPE '\\' OR title LIKE ?{i} ESCAPE '\\')")).collect::<Vec<_>>().join(" AND ");
+    let n = args.len() + 1;
+    // instr() rather than LIKE: this runs for every matching row.
+    let first = query.split_whitespace().next().unwrap_or("").to_lowercase();
+    args.push(format!("://{first}"));
+    args.push(format!("://www.{first}"));
+    args.push(now().to_string());
     let sql = format!(
         "SELECT url, title, visits, last FROM history WHERE {cond}
-         ORDER BY (typed * 4 + visits) * (1.0 / (1 + ({} - last) / 86400.0)) DESC LIMIT {limit}",
-        now()
+         ORDER BY (CASE WHEN instr(url, '://') > 0 AND (instr(url, ?{n}) = instr(url, '://') OR instr(url, ?{m}) = instr(url, '://')) THEN 20.0 ELSE 1.0 END)
+                * (typed * 4 + visits) * (1.0 / (1 + (CAST(?{t} AS INTEGER) - last) / 86400.0)) DESC LIMIT {limit}",
+        m = n + 1,
+        t = n + 2
     );
-    with(|c| {
-        let mut st = c.prepare(&sql)?;
-        let rows = st.query_map(rusqlite::params_from_iter(words.iter()), |r| {
-            Ok(Entry { url: r.get(0)?, title: r.get(1)?, visits: r.get(2)?, last: r.get(3)? })
-        })?;
-        rows.collect()
-    })
-    .unwrap_or_default()
+    let mut st = c.prepare_cached(&sql)?;
+    let rows = st.query_map(rusqlite::params_from_iter(args.iter()), |r| {
+        Ok(Entry { url: r.get(0)?, title: r.get(1)?, visits: r.get(2)?, last: r.get(3)? })
+    })?;
+    rows.collect()
+}
+
+thread_local! {
+    /// A read-only connection for worker threads (WAL lets it read while the UI writes).
+    static READER: RefCell<Option<Connection>> = const { RefCell::new(None) };
+}
+
+/// `suggest` on a worker thread, so typing never waits for a big history; `done` gets the
+/// rows back on the main thread.
+pub fn suggest_bg(query: &str, limit: i64, done: impl FnOnce(Vec<Entry>) + 'static) {
+    let path = crate::settings::data_dir().join("kestrel.db");
+    let query = query.to_string();
+    crate::features::background(
+        move || {
+            READER.with(|r| {
+                let mut r = r.borrow_mut();
+                if r.is_none() {
+                    *r = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).ok();
+                }
+                r.as_ref().and_then(|c| suggest_on(c, &query, limit).ok()).unwrap_or_default()
+            })
+        },
+        done,
+    );
 }
 
 pub fn top_sites(limit: i64) -> Vec<Entry> {
@@ -367,8 +398,23 @@ pub fn downloads(limit: i64) -> Vec<Download> {
     .unwrap_or_default()
 }
 
+/// Forget every download except the ones running right now (the files stay). Rows still
+/// marked running from an earlier session were interrupted, so they go too.
 pub fn clear_downloads() {
-    with(|c| c.execute("DELETE FROM downloads WHERE state != 'running'", []));
+    let keep = crate::downloads::running_ids();
+    with(|c| {
+        let mut st = c.prepare_cached("DELETE FROM downloads WHERE id = ?1")?;
+        let ids: Vec<i64> = c.prepare("SELECT id FROM downloads")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        for id in ids.into_iter().filter(|id| !keep.contains(id)) {
+            st.execute(params![id])?;
+        }
+        Ok(())
+    });
+}
+
+/// Forget one download (the file stays).
+pub fn delete_download(id: i64) {
+    with(|c| c.execute("DELETE FROM downloads WHERE id = ?1", params![id]));
 }
 
 // ---------- Import ----------
@@ -409,4 +455,46 @@ pub fn import_bookmark(url: &str, title: &str, folder: &str, keyword: &str, adde
         )
     })
     .is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mem() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE history(url TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0,
+             typed INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0);",
+        )
+        .unwrap();
+        c
+    }
+
+    #[test]
+    fn suggest_prefers_sites_starting_with_the_query() {
+        let c = mem();
+        let t = now();
+        for (u, title, v) in [
+            ("https://example.com/?ref=https://github.com", "A page about git", 20),
+            ("https://www.github.com/", "GitHub", 2),
+            ("https://news.site/git-tips", "Git tips", 5),
+        ] {
+            c.execute("INSERT INTO history VALUES(?1, ?2, ?3, 0, ?4)", params![u, title, v, t]).unwrap();
+        }
+        let r = suggest_on(&c, "git", 8).unwrap();
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[0].url, "https://www.github.com/");
+    }
+
+    #[test]
+    fn suggest_treats_wildcards_literally() {
+        let c = mem();
+        c.execute("INSERT INTO history VALUES('https://a.com/x', 'plain', 1, 0, 1)", []).unwrap();
+        c.execute("INSERT INTO history VALUES('https://b.com/100%', 'percent', 1, 0, 1)", []).unwrap();
+        assert!(suggest_on(&c, "_", 8).unwrap().is_empty());
+        let r = suggest_on(&c, "100%", 8).unwrap();
+        assert_eq!(r.len(), 1);
+        assert!(suggest_on(&c, "  ", 8).unwrap().is_empty());
+    }
 }

@@ -525,7 +525,7 @@ window.kestrel decoration {{ box-shadow: none; }}
 .kestrel .findbar {{ background: {toolbar_bg}; padding: 4px 8px; border-top: 1px solid {border}; }}
 .kestrel .findbar entry {{ background: {s2}; color: {fg}; border: none; border-radius: {rs}px; box-shadow: none; }}
 .kestrel .findbar button, .kestrel .findbar label {{ background: transparent; border: none; box-shadow: none; color: {fg}; }}
-.kestrel .palette {{ background: {popup}; border: 1px solid {border}; border-radius: {r}px; padding: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.45); }}
+.kestrel .palette {{ background: {popup}; border: 1px solid {border}; border-radius: {r}px; padding: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.45); }}
 .kestrel .palette entry {{ background: {s1}; color: {fg}; border: none; border-radius: {rs}px; min-height: 36px; box-shadow: none; caret-color: {accent}; font-size: 1.1em; }}
 .kestrel .palette list, .kestrel .suggest list {{ background: transparent; }}
 .kestrel .palette row, .kestrel .suggest row {{ background: transparent; color: {fg}; border-radius: {rs}px; padding: 5px 8px; }}
@@ -545,8 +545,12 @@ popover.downloads-panel .dl-row {{ padding: 4px 4px 4px 8px; border-radius: {rs}
 popover.downloads-panel .dl-row:hover {{ background: {hover}; }}
 popover.downloads-panel .dl-row > button:hover {{ background: transparent; }}
 popover.downloads-panel .dl-row > button:disabled label {{ color: {fg}; }}
-popover.downloads-panel progressbar.dl-progress trough {{ min-height: 4px; background: {s1}; border: none; border-radius: 2px; }}
+popover.downloads-panel progressbar.dl-progress trough {{ min-height: 4px; background: {border}; border: none; border-radius: 2px; }}
 popover.downloads-panel progressbar.dl-progress progress {{ min-height: 4px; background-image: linear-gradient(to right, {accent}, {accent2}); border: none; border-radius: 2px; }}
+popover.downloads-panel .dl-dead image {{ opacity: .6; }}
+.kestrel .toolbar .dl-mini {{ background: {border}; border-radius: 2px; }}
+.kestrel .toolbar .dl-mini.dl-mini-fill {{ background-image: linear-gradient(to right, {accent}, {accent2}); border-radius: 2px; }}
+.kestrel .toolbar button.dl-attention {{ color: {accent}; background: {accent_soft}; }}
 popover.kmenu button {{ border-radius: {rs}px; padding: 6px 10px; min-height: 0; }}
 popover.kmenu .kmenu-quick button {{ padding: 8px 2px 6px; background: {s1}; }}
 popover.kmenu .kmenu-quick button:hover {{ background: {hover}; }}
@@ -560,7 +564,7 @@ popover.kmenu .kmenu-zoom button {{ padding: 5px 8px; }}
 .kestrel .infobar {{ background-color: {toolbar_bg}; background-image: linear-gradient(to right, {accent_soft}, {accent2_soft}); color: {fg}; padding: 6px 10px; border-bottom: 1px solid {border}; }}
 .kestrel .infobar button {{ background: {s1}; color: {fg}; border: none; box-shadow: none; border-radius: {rs}px; padding: 3px 12px; }}
 .kestrel .infobar button.suggested {{ background: {accent}; color: {on_accent}; }}
-.kestrel .toast {{ background: {popup}; color: {fg}; border-radius: {r}px; padding: 8px 16px; border: 1px solid {border}; box-shadow: 0 6px 24px rgba(0,0,0,.35); }}
+.kestrel .toast {{ background: {popup}; color: {fg}; border-radius: {r}px; padding: 8px 16px; border: 1px solid {border}; box-shadow: 0 4px 16px rgba(0,0,0,.35); }}
 .kestrel scrollbar {{ background: transparent; border: none; }}
 .kestrel scrollbar slider {{ background: {muted}; min-width: 6px; min-height: 6px; border-radius: 6px; }}
 "#,

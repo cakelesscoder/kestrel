@@ -81,7 +81,7 @@ pub fn started(dl: &Download) {
         dl.set_destination(&gio::File::for_path(&path).uri());
         true
     });
-    dl.connect_created_destination(move |_, dest| {
+    dl.connect_created_destination(move |dl, dest| {
         let path = gio::File::for_uri(dest).path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         LIVE.with(|l| {
             if let Some(x) = l.borrow_mut().iter_mut().find(|x| x.id == id) {
@@ -91,9 +91,7 @@ pub fn started(dl: &Download) {
         if id > 0 {
             db::download_update(id, &path, "running", 0);
         }
-        if let Some(w) = browser::active_window() {
-            w.show_downloads_panel();
-        }
+        crate::downloads_panel::download_started(window_of(dl));
     });
     dl.connect_finished(move |dl| {
         let (path, failed) = LIVE.with(|l| {
@@ -115,11 +113,12 @@ pub fn started(dl: &Download) {
         n.set_default_action_and_target_value("app.open-file", Some(&path.to_variant()));
         n.add_button_with_target_value("Show in folder", "app.show-file", Some(&path.to_variant()));
         browser::app().send_notification(Some(&format!("dl-{id}")), &n);
-        if let Some(w) = browser::active_window() {
+        crate::downloads_panel::download_finished(true);
+        if let Some(w) = window_of(dl).or_else(browser::active_window) {
             w.toast(&format!("Downloaded {name}"));
         }
     });
-    dl.connect_failed(move |_, err| {
+    dl.connect_failed(move |dl, err| {
         let cancelled = err.matches(webkit2gtk::DownloadError::CancelledByUser);
         let msg = if cancelled { "cancelled".to_string() } else { err.message().to_string() };
         let path = LIVE.with(|l| {
@@ -132,8 +131,9 @@ pub fn started(dl: &Download) {
         if id > 0 {
             db::download_update(id, &path.unwrap_or_default(), if cancelled { "cancelled" } else { "failed" }, 0);
         }
+        crate::downloads_panel::download_finished(false);
         if !cancelled {
-            if let Some(w) = browser::active_window() {
+            if let Some(w) = window_of(dl).or_else(browser::active_window) {
                 w.toast(&format!("Download failed: {msg}"));
             }
         }
@@ -184,30 +184,91 @@ pub fn running() -> usize {
     LIVE.with(|l| l.borrow().iter().filter(|x| !x.done).count())
 }
 
+/// Downloads started this session that are still listed.
+pub fn session_count() -> usize {
+    LIVE.with(|l| l.borrow().len())
+}
+
+/// Running downloads and their overall progress (0–1).
+pub fn overall() -> (usize, f64) {
+    LIVE.with(|l| {
+        let l = l.borrow();
+        let running: Vec<&Live> = l.iter().filter(|x| !x.done).collect();
+        if running.is_empty() {
+            return (0, 0.0);
+        }
+        let (got, total) = running.iter().fold((0u64, 0u64), |(g, t), x| {
+            (g + x.dl.received_data_length(), t + x.dl.response().map(|r| r.content_length()).unwrap_or(0))
+        });
+        let frac = if total > 0 {
+            got as f64 / total as f64
+        } else {
+            running.iter().map(|x| x.dl.estimated_progress()).sum::<f64>() / running.len() as f64
+        };
+        (running.len(), frac.clamp(0.0, 1.0))
+    })
+}
+
+/// Forget finished downloads (the files stay); running ones are kept.
+pub fn clear_finished() {
+    db::clear_downloads();
+    LIVE.with(|l| l.borrow_mut().retain(|x| !x.done));
+}
+
+/// Forget one finished download, here and in the database, so it stays gone after a
+/// restart (the file stays). A running one can't be removed.
+pub fn remove(id: i64) {
+    let running = LIVE.with(|l| l.borrow().iter().any(|x| x.id == id && !x.done));
+    if running {
+        return;
+    }
+    LIVE.with(|l| l.borrow_mut().retain(|x| x.id != id));
+    if id > 0 {
+        db::delete_download(id);
+    }
+}
+
+pub fn running_ids() -> Vec<i64> {
+    LIVE.with(|l| l.borrow().iter().filter(|x| !x.done).map(|x| x.id).collect())
+}
+
+/// The window of the tab a download came from.
+fn window_of(dl: &Download) -> Option<std::rc::Rc<browser::BrowserWindow>> {
+    let v = dl.web_view()?;
+    browser::all_tabs().into_iter().find(|t| t.view().as_ref() == Some(&v)).and_then(|t| t.window())
+}
+
 pub fn open_path(path: &str, folder: bool) {
     let p = Path::new(path);
     if folder {
         // Ask the file manager to highlight the file; fall back to opening the folder.
-        let ok = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
-            .and_then(|bus| {
-                bus.call_sync(
-                    Some("org.freedesktop.FileManager1"),
-                    "/org/freedesktop/FileManager1",
-                    "org.freedesktop.FileManager1",
-                    "ShowItems",
-                    Some(&(vec![gio::File::for_path(p).uri().to_string()], "").to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    2000,
-                    gio::Cancellable::NONE,
-                )
-            })
-            .is_ok();
-        if !ok {
-            if let Some(dir) = p.parent() {
-                let _ = gio::AppInfo::launch_default_for_uri(&gio::File::for_path(dir).uri(), gio::AppLaunchContext::NONE);
+        // Asynchronous: a slow or missing file manager mustn't freeze the window.
+        let uri = gio::File::for_path(p).uri().to_string();
+        let dir = p.parent().map(|d| gio::File::for_path(d).uri().to_string());
+        let fallback = move || {
+            if let Some(dir) = &dir {
+                let _ = gio::AppInfo::launch_default_for_uri(dir, gio::AppLaunchContext::NONE);
             }
-        }
+        };
+        gio::bus_get(gio::BusType::Session, gio::Cancellable::NONE, move |bus| {
+            let Ok(bus) = bus else { return fallback() };
+            bus.call(
+                Some("org.freedesktop.FileManager1"),
+                "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1",
+                "ShowItems",
+                Some(&(vec![uri], "").to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                5000,
+                gio::Cancellable::NONE,
+                move |r| {
+                    if r.is_err() {
+                        fallback();
+                    }
+                },
+            );
+        });
     } else {
         let _ = gio::AppInfo::launch_default_for_uri(&gio::File::for_path(p).uri(), gio::AppLaunchContext::NONE);
     }
