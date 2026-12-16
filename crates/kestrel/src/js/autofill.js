@@ -602,9 +602,17 @@
   let timer = 0;
   function rescan() { timer = 0; scan(); report(); if (anchor && !groupFor(anchor)) hide(); }
   const schedule = () => { if (!timer) timer = setTimeout(rescan, 400); };
+  // Pages animate classes and styles all the time; only changes that can touch a form field
+  // are worth a rescan (which measures every field, forcing a layout).
+  const FIELD = 'input,select,textarea';
+  const hasFields = (n) => n.nodeType === 1 && (n.matches(FIELD) || !!n.querySelector(FIELD));
+  const docFields = [document.getElementsByTagName('input'), document.getElementsByTagName('select'), document.getElementsByTagName('textarea')];
   new MutationObserver((muts) => {
+    // Nothing to fill on the page, and nothing showing: skip.
+    if (!anchor && !groups.length && docFields.every((c) => c.length === 0)) return;
     for (const m of muts) {
       if (host && (m.target === host || host.contains(m.target))) continue;
+      if (m.type === 'attributes' ? !hasFields(m.target) : ![...m.addedNodes, ...m.removedNodes].some(hasFields)) continue;
       schedule();
       return;
     }

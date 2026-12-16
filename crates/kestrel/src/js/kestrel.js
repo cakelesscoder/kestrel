@@ -46,9 +46,11 @@
   if (/(^|\.)claude\.ai$/.test(location.hostname)) {
     let tries = 0;
     const checkClaude = () => {
+      // innerText lays out the whole (long) chat: skip while the tab is in the background.
+      if (document.hidden) { setTimeout(checkClaude, 1500); return; }
       const t = (document.body && document.body.innerText) || '';
       if (/browser isn.t supported|couldn.t load artifact/i.test(t)) { post({ t: 'needs-chromium', what: /artifact/i.test(location.pathname) ? 'This Claude artifact' : 'This Claude page' }); return; }
-      if (++tries < 40) setTimeout(checkClaude, 1500);
+      if (++tries < 20) setTimeout(checkClaude, 1500);
     };
     window.addEventListener('load', () => setTimeout(checkClaude, 1000));
   }
@@ -73,6 +75,8 @@
       const a = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
       if (a > area) { area = a; best = el; }
     }
+    // Remember it: the search reads every element's style, too slow for each key press.
+    if (best) scroller = best;
     return best || doc;
   };
   document.addEventListener('mousedown', (e) => {
