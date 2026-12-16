@@ -75,10 +75,20 @@ ready for daily use.
   never sent anywhere. ~40 MB model per language pair, downloaded once; new content on
   translated pages is translated as it appears. Optional LibreTranslate server for pairs
   without a model.
+- Automatic translation: pages in other languages are translated as they load, with a
+  "Translated from German to English" popover from the address bar's translate button:
+  Show original, Never translate German, Never translate this site, or pick another
+  language. Ctrl+Shift+L toggles at any time; turn it off or list languages to leave alone
+  in Settings → Language & translation.
 - Import from Firefox, LibreWolf, Zen, Floorp or Waterfox (`kestrel://import`): bookmarks
   with folders and keywords, history, saved passwords (decrypted locally from key4.db, then
   stored in the system keyring; primary password supported) and cookies, so you stay signed in.
 - Bookmarks with folders and keywords; bookmark import from Chromium/Chrome/Brave/Vivaldi or HTML; history with search; downloads page with live progress.
+- Downloads panel (like Firefox's): drops down from the toolbar when a download starts, with
+  progress on the button, open / show in folder / cancel, and Remove or Clear all (cleared
+  entries stay cleared; files are never touched).
+- Sites that need third-party cookies (e.g. claude.ai artifacts) get an "Allow cookies"
+  banner; the exception is per site and can be removed from the shield menu or Settings.
 
 **Look** (`kestrel://appearance`)
 - Themes are five colours: background, panels, text and two
