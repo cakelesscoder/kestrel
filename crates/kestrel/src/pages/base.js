@@ -26,7 +26,7 @@
       const name = parts.length > 2 ? parts[parts.length - (parts[parts.length - 2].length <= 3 && parts[parts.length - 1].length === 2 ? 3 : 2)] : parts[0];
       const letter = K.esc((name || '?')[0]);
       if (!/^https?:/.test(u)) return `<div class=ico>${letter}</div>`;
-      return `<div class=ico><img src="kestrel://favicon?u=${encodeURIComponent(u)}" onload="this.parentNode.classList.add('img')" onerror="this.remove()"><span>${letter}</span></div>`;
+      return `<div class=ico><img loading=lazy src="kestrel://favicon?u=${encodeURIComponent(u)}" onload="this.parentNode.classList.add('img')" onerror="this.remove()"><span>${letter}</span></div>`;
     },
     ago(ts) {
       const d = Date.now() / 1000 - ts;

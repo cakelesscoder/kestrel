@@ -113,9 +113,18 @@ const ctl = ([k, type, label, desc = '', opts]) => {
   }
   return `<div class=set><div class=grow>${label}${desc ? `<div class=d>${desc}</div>` : ''}</div>${c}</div>`;
 };
+const EMPTY_SITES = '<div class=empty>No site exceptions yet. Use the shield button in the toolbar.</div>';
+// "javascript = 0" → "JavaScript: off".
+const SITE_KEYS = { adblock: 'Ad and tracker blocking', javascript: 'JavaScript', webrtc: 'WebRTC', passthrough: 'Keys go to the page', external: 'Opens in other browser', autoplay: 'Autoplay', dark: 'Dark mode', zoom: 'Zoom', http_ok: 'Plain HTTP allowed', third_party_cookies: 'Third-party cookies', user_agent: 'User agent', perm_location: 'Location', perm_notifications: 'Notifications', perm_camera: 'Camera', perm_mic: 'Microphone', perm_camera_mic: 'Camera and microphone' };
+const siteText = (k, v) => {
+  if (k.startsWith('storage_access:')) return `Cookies for ${K.esc(k.slice(15))}: ${v === 'allow' ? 'allowed' : 'blocked'}`;
+  const name = SITE_KEYS[k] || k.replace(/^perm_/, '').replace(/_/g, ' ');
+  const shown = k === 'zoom' ? Math.round(+v * 100) + '%' : ({ 1: 'on', 0: 'off', true: 'on', false: 'off', allow: 'allowed', deny: 'blocked', block: 'blocked', 'block-audible': 'block audible' })[v] || v;
+  return `${K.esc(name)}: ${K.esc(shown)}`;
+};
 const render = () => {
   K.$('#main').innerHTML = sections.map(([id, title, items]) => `<section id=${id}><h2>${title}</h2><div class=card>${items.map(ctl).join('')}</div></section>`).join('') +
-    `<section id=sites><h2>Site settings</h2><div class=card>${(info.sites || []).length ? info.sites.map((s) => `<div class=set><div class=grow>${K.esc(s.host)} <span class=muted>· ${K.esc(s.key.replace(/^perm_/, '').replace(/_/g, ' '))} = ${K.esc(s.value)}</span></div><button class=ghost data-site="${K.esc(s.host)}" data-key="${K.esc(s.key)}">Remove</button></div>`).join('') : '<div class=empty>No site exceptions yet. Use the shield button in the toolbar.</div>'}</div></section>`;
+    `<section id=sites><h2>Site settings</h2><div class=card>${(info.sites || []).length ? info.sites.map((s) => `<div class=set><div class=grow>${K.esc(s.host)} <span class=muted>· ${siteText(s.key, s.value)}</span></div><button class=ghost data-site="${K.esc(s.host)}" data-key="${K.esc(s.key)}">Remove</button></div>`).join('') : EMPTY_SITES}</div></section>`;
   if (location.hash) { const el = document.querySelector(location.hash); if (el) el.scrollIntoView(); }
   K.call('translate.languages').then((langs) => {
     const sel = K.$('#langsel'); if (!sel) return;
@@ -150,15 +159,30 @@ document.addEventListener('click', async (e) => {
   if (t.id === 'saveeng') {
     const m = {};
     K.$$('#engines .eng').forEach((r) => { const kw = r.querySelector('[data-kw]').value.trim(), u = r.querySelector('[data-url]').value.trim(); if (kw && u.includes('{}')) m[kw] = u; });
+    // The default engine has to stay, or searches from the address bar have nowhere to go.
+    if (!m[S.search_engine]) { K.toast(`Keep "${S.search_engine}": it's your default search engine`); return; }
     await set('search_engines', m);
+    const sel = K.$('select[data-k=search_engine]');
+    if (sel) sel.innerHTML = Object.keys(m).map((e) => `<option value="${K.esc(e)}" ${S.search_engine === e ? 'selected' : ''}>${K.esc(K.host(m[e]))} (${K.esc(e)})</option>`).join('');
   }
-  if (t.dataset.site) { await K.call('site.delete', { host: t.dataset.site, key: t.dataset.key }); t.closest('.set').remove(); }
+  if (t.dataset.site) {
+    await K.call('site.delete', { host: t.dataset.site, key: t.dataset.key });
+    const card = t.closest('.card');
+    t.closest('.set').remove();
+    if (!card.children.length) card.innerHTML = EMPTY_SITES;
+  }
 });
 K.call('settings.get').then((d) => { S = d.settings; info = d; K.$('#ver').textContent = 'Kestrel ' + d.version + (d.pywal ? ' · Pywal colours' : ''); render(); });
 // Highlight the section in view.
 const spy = () => {
   let cur = null;
   for (const sec of document.querySelectorAll('section[id]')) if (sec.getBoundingClientRect().top < 140) cur = sec.id;
+  // Scrolled to the end: the last sections are too short to reach the top. Keep the one
+  // picked in the menu if it's on screen, else it's the last one.
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) {
+    const picked = document.getElementById(location.hash.slice(1));
+    cur = picked && picked.tagName === 'SECTION' && picked.getBoundingClientRect().top < innerHeight ? picked.id : 'sites';
+  }
   cur = cur || 'general';
   for (const a of document.querySelectorAll('nav a')) a.classList.toggle('on', a.getAttribute('href') === '#' + cur);
 };

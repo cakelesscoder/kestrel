@@ -398,6 +398,17 @@ pub fn settings_changed(key: &str) {
             }
         }
         "itp" | "block_third_party_cookies" | "languages" | "spellcheck" => engine::apply_all_contexts(),
+        "default_zoom" => {
+            // Open pages follow, except sites with their own zoom.
+            let z = settings::get().default_zoom;
+            for t in browser::all_tabs() {
+                if let Some(v) = t.view() {
+                    if db::site_get(&t.host(), "zoom").is_none() {
+                        v.set_zoom_level(z);
+                    }
+                }
+            }
+        }
         "adblock" => {
             let on = settings::get().adblock;
             for t in browser::all_tabs() {

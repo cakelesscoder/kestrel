@@ -24,28 +24,41 @@ kbd{font:600 11.5px/1 ui-monospace,monospace;background:var(--surface2);border:1
   <div class=layout><div class=folders id=folders></div><div id=list></div></div>
 </div>
 <script>
-let all = [], folder = null, q = '';
+let all = [], folder = null, q = '', limit = 400;
 const render = () => {
-  const folders = [...new Set(all.map((b) => b.folder))].sort((a, b) => a.localeCompare(b));
+  // Every folder, with the parents of nested ones ("a/b" also lists "a").
+  const set = new Set();
+  for (const b of all) { const parts = b.folder.split('/'); for (let i = 1; i <= parts.length; i++) set.add(parts.slice(0, i).join('/')); }
+  const folders = [...set].sort((a, b) => a.localeCompare(b));
   K.$('#folders').innerHTML = `<div class="f ${folder === null ? 'on' : ''}" data-f="">All bookmarks <span class=muted>${all.length}</span></div>` +
     folders.map((f) => `<div class="f ${folder === f ? 'on' : ''}" data-f="${K.esc(f)}" data-real=1 style="padding-left:${12 + (f.split('/').length - 1) * 12}px">${f ? K.esc(f.split('/').pop()) : '<i>Unsorted</i>'}</div>`).join('');
   const ql = q.toLowerCase();
-  const items = all.filter((b) => (folder === null || b.folder === folder) && (!ql || (b.title + ' ' + b.url + ' ' + b.keyword + ' ' + b.folder).toLowerCase().includes(ql)));
-  K.$('#list').innerHTML = items.length ? `<div class=card>${items.map((b) => `
+  const inFolder = (b) => folder === null || b.folder === folder || (folder !== '' && b.folder.startsWith(folder + '/'));
+  const items = all.filter((b) => inFolder(b) && (!ql || (b.title + ' ' + b.url + ' ' + b.keyword + ' ' + b.folder).toLowerCase().includes(ql)));
+  // Thousands of rows (and their icons) make typing in the search box lag: show the first few hundred.
+  const shown = items.slice(0, limit);
+  K.$('#list').innerHTML = items.length ? `<div class=card>${shown.map((b) => `
     <div data-id=${b.id}><div class=row>${K.icon(b.url)}<a class=grow href="#" data-url="${K.esc(b.url)}"><div class=t style="color:var(--fg)">${K.esc(b.title || b.url)}</div><div class=u>${K.esc(b.url)}</div></a>
-    ${b.keyword ? `<span class=pill>${K.esc(b.keyword)}</span>` : ''}${folder === null && b.folder ? `<span class=muted style="font-size:12px">${K.esc(b.folder)}</span>` : ''}
-    <button class=ghost data-edit>Edit</button><button class="ghost danger" data-del>✕</button></div></div>`).join('')}</div>` : (all.length ? `<div class=empty>Nothing here.</div>` : `<div class="card hero"><div class=big>☆</div><b>No bookmarks yet</b><div class=muted>Press <kbd>Ctrl D</kbd> on any page, or bring yours over:</div><div class=acts><button data-imp=firefox>From Firefox</button><button data-imp=chromium>From Chromium</button><button data-imp=file>From a file…</button></div></div>`);
+    ${b.keyword ? `<span class=pill>${K.esc(b.keyword)}</span>` : ''}${b.folder !== folder && b.folder ? `<span class=muted style="font-size:12px">${K.esc(b.folder)}</span>` : ''}
+    <button class=ghost data-edit>Edit</button><button class="ghost danger" data-del title="Delete bookmark">✕</button></div></div>`).join('')}</div>${items.length > shown.length ? `<div class=empty><button data-more>Show all ${items.length}</button></div>` : ''}` : (all.length ? `<div class=empty>Nothing here.</div>` : `<div class="card hero"><div class=big>☆</div><b>No bookmarks yet</b><div class=muted>Press <kbd>Ctrl D</kbd> on any page, or bring yours over:</div><div class=acts><button data-imp=firefox>From Firefox</button><button data-imp=chromium>From Chromium</button><button data-imp=file>From a file…</button></div></div>`);
 };
 const load = async () => { all = await K.call('bookmarks.list'); render(); };
-K.$('#q').addEventListener('input', (e) => { q = e.target.value; render(); });
-K.$('#folders').addEventListener('click', (e) => { const f = e.target.closest('.f'); if (!f) return; folder = f.dataset.real ? f.dataset.f : null; render(); });
+K.$('#q').addEventListener('input', K.debounce((e) => { q = e.target.value; limit = 400; render(); }, 120));
+K.$('#folders').addEventListener('click', (e) => { const f = e.target.closest('.f'); if (!f) return; folder = f.dataset.real ? f.dataset.f : null; limit = 400; render(); });
+K.$('#list').addEventListener('keydown', (e) => {
+  const ed = e.target.closest('.edit'); if (!ed) return;
+  if (e.key === 'Enter') ed.querySelector('[data-save]').click();
+  if (e.key === 'Escape') ed.remove();
+});
 K.$('#list').addEventListener('click', async (e) => {
+  if (e.target.closest('[data-more]')) { limit = Infinity; render(); return; }
   const wrap = e.target.closest('[data-id]'); if (!wrap) return;
   const id = +wrap.dataset.id, b = all.find((x) => x.id === id);
   if (e.target.closest('[data-del]')) { await K.call('bookmarks.delete', { id }); all = all.filter((x) => x.id !== id); render(); K.toast('Bookmark removed'); }
   if (e.target.closest('[data-edit]')) {
     if (wrap.querySelector('.edit')) { wrap.querySelector('.edit').remove(); return; }
     wrap.insertAdjacentHTML('beforeend', `<div class=edit><input data-k=title placeholder=Name value="${K.esc(b.title)}"><input data-k=url placeholder=Address value="${K.esc(b.url)}"><input data-k=folder placeholder="Folder (a/b)" value="${K.esc(b.folder)}"><input data-k=keyword placeholder=Keyword value="${K.esc(b.keyword)}"><div></div><div style="text-align:right"><button class=primary data-save>Save</button></div></div>`);
+    wrap.querySelector('.edit input').focus();
   }
   if (e.target.closest('[data-save]')) {
     const v = (k) => wrap.querySelector(`[data-k=${k}]`).value;

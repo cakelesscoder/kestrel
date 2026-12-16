@@ -12,25 +12,43 @@
 <script>
 let offset = 0, q = '';
 const day = (ts) => { const d = new Date(ts * 1000), t = new Date(); const y = new Date(t - 864e5); if (d.toDateString() === t.toDateString()) return 'Today'; if (d.toDateString() === y.toDateString()) return 'Yesterday'; return d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); };
-let lastDay = '';
+let lastDay = '', card = null, seq = 0;
 const load = async (reset) => {
-  if (reset) { offset = 0; lastDay = ''; K.$('#list').innerHTML = ''; }
-  const items = await K.call('history.list', { q, offset, limit: 150 });
+  const mine = ++seq;
+  const items = await K.call('history.list', { q, offset: reset ? 0 : offset, limit: 150 });
+  if (mine !== seq) return; // a newer search has started
+  const list = K.$('#list');
+  if (reset) { offset = 0; lastDay = ''; card = null; list.innerHTML = ''; }
   offset += items.length;
+  // Rows go into one card per day; the next page continues the last day's card.
   let html = '';
+  const flush = () => { if (html && card) card.insertAdjacentHTML('beforeend', html); html = ''; };
   for (const h of items) {
     const d = day(h.last);
-    if (d !== lastDay) { if (lastDay) html += '</div>'; html += `<h2>${d}</h2><div class=card>`; lastDay = d; }
-    html += `<div class=row>${K.icon(h.url)}<a class=grow href="#" data-url="${K.esc(h.url)}"><div class=t style="color:var(--fg)">${K.esc(h.title || K.host(h.url))}</div><div class=u>${K.esc(h.url)}</div></a><span class=muted style="font-size:12px">${new Date(h.last * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span><button class=ghost title="Remove" data-del="${K.esc(h.url)}">✕</button></div>`;
+    if (d !== lastDay) {
+      flush();
+      list.insertAdjacentHTML('beforeend', `<h2>${d}</h2><div class=card></div>`);
+      card = list.lastElementChild;
+      lastDay = d;
+    }
+    html += `<div class=row>${K.icon(h.url)}<a class=grow href="#" data-url="${K.esc(h.url)}" title="${K.esc(h.url)}"><div class=t style="color:var(--fg)">${K.esc(h.title || K.host(h.url))}</div><div class=u>${K.esc(h.url)}</div></a><span class=muted style="font-size:12px">${new Date(h.last * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span><button class=ghost title="Remove from history" data-del="${K.esc(h.url)}">✕</button></div>`;
   }
-  if (html) html += '</div>';
-  K.$('#list').insertAdjacentHTML('beforeend', html);
+  flush();
   K.$('#more').hidden = items.length < 150;
-  if (!offset) K.$('#list').innerHTML = `<div class=empty>${q ? 'Nothing matches.' : 'No history yet.'}</div>`;
+  if (!offset) list.innerHTML = `<div class=empty>${q ? 'Nothing matches.' : 'No history yet.'}</div>`;
 };
 K.$('#q').addEventListener('input', K.debounce((e) => { q = e.target.value; load(true); }));
 K.$('#moreb').onclick = () => load(false);
-K.$('#list').addEventListener('click', async (e) => { const b = e.target.closest('[data-del]'); if (!b) return; await K.call('history.delete', { url: b.dataset.del }); b.closest('.row').remove(); });
+K.$('#list').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-del]');
+  if (!b) return;
+  await K.call('history.delete', { url: b.dataset.del });
+  const c = b.closest('.card');
+  b.closest('.row').remove();
+  // Last entry of a day: drop the day too.
+  if (c && !c.children.length) { if (c.previousElementSibling && c.previousElementSibling.tagName === 'H2') c.previousElementSibling.remove(); if (c === card) { card = null; lastDay = ''; } c.remove(); }
+  if (!K.$('#list .row')) load(true);
+});
 K.$('#clear').onclick = () => { K.$('#clearbox').hidden = !K.$('#clearbox').hidden; };
 K.$('#doclear').onclick = async () => { const s = +K.$('#since').value; await K.call('history.clear', { since: s ? Math.floor(Date.now() / 1000) - s : 0 }); K.toast('History cleared'); load(true); K.$('#clearbox').hidden = true; };
 load(true);

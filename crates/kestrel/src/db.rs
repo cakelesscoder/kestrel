@@ -43,6 +43,11 @@ pub(crate) fn with<T>(f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Opt
 
 // ---------- History ----------
 
+/// A search term for `LIKE ... ESCAPE '\\'`: its %, _ and \\ match themselves.
+fn like_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+}
+
 pub fn record_visit(url: &str, title: &str, typed: bool) {
     if url.starts_with("kestrel:") || url.starts_with("about:") || url.starts_with("data:") || url.is_empty() {
         return;
@@ -73,7 +78,7 @@ pub struct Entry {
 }
 
 pub fn history(query: &str, limit: i64, offset: i64) -> Vec<Entry> {
-    let like = format!("%{}%", query.replace('%', "\\%"));
+    let like = format!("%{}%", like_escape(query));
     with(|c| {
         let mut st = c.prepare(
             "SELECT url, title, visits, last FROM history WHERE url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\'
@@ -90,7 +95,7 @@ pub fn history(query: &str, limit: i64, offset: i64) -> Vec<Entry> {
 /// Suggestions for the address bar: every word must match URL or title; ranked by
 /// typed count, visits and recency (frecency-ish).
 pub fn suggest(query: &str, limit: i64) -> Vec<Entry> {
-    let words: Vec<String> = query.split_whitespace().map(|w| format!("%{}%", w.replace('%', "\\%"))).take(6).collect();
+    let words: Vec<String> = query.split_whitespace().map(|w| format!("%{}%", like_escape(w))).take(6).collect();
     if words.is_empty() {
         return Vec::new();
     }
@@ -176,7 +181,7 @@ pub fn bookmark_by_keyword(kw: &str) -> Option<Bookmark> {
 }
 
 pub fn search_bookmarks(query: &str, limit: i64) -> Vec<Bookmark> {
-    let like = format!("%{}%", query.replace('%', "\\%"));
+    let like = format!("%{}%", like_escape(query));
     with(|c| {
         let mut st = c.prepare(
             "SELECT id, url, title, folder, keyword, added FROM bookmarks

@@ -198,6 +198,14 @@ pub fn passwords_api(method: &str, p: &Value, reply: crate::internal::Reply) {
     match method {
         "list" => background(move || v.list(), move |r| reply.result(r.map(|l| serde_json::to_value(l).unwrap_or_default()))),
         "reveal" => background(move || v.password(&origin, &user), move |r| reply.result(r.map(|p| json!(p)))),
+        // Copied by the browser: the page's own clipboard call loses the click's user gesture
+        // while the keyring answers.
+        "copy" => background(move || v.password(&origin, &user), move |r| {
+            reply.result(r.and_then(|p| p.ok_or_else(|| "No password saved".to_string())).map(|p| {
+                crate::browser::copy(&p);
+                Value::Null
+            }))
+        }),
         "save" => background(move || v.save(&origin, &user, &pw), move |r| reply.result(r.map(|_| Value::Null))),
         "delete" => background(move || v.delete(&origin, &user), move |r| reply.result(r.map(|_| Value::Null))),
         "import" => background(move || v.import_csv(&text), move |r| reply.result(r.map(|n| json!(n)))),

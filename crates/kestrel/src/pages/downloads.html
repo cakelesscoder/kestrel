@@ -16,15 +16,24 @@ const render = (items) => {
       ${!running && !d.exists ? `<button class=ghost data-retry="${K.esc(d.url)}">Retry</button>` : ''}</div>`;
   }).join('')}</div>` : '<div class=empty>No downloads yet.</div>';
 };
-const load = async () => { render(await K.call('downloads.list')); };
+// Re-rendering every poll would swallow clicks (the button is replaced between press and
+// release): only redraw when something changed, and poll slowly when nothing is running.
+let last = '', timer = 0;
+const load = async () => {
+  clearTimeout(timer);
+  const items = await K.call('downloads.list');
+  const json = JSON.stringify(items);
+  if (json !== last) { last = json; render(items); }
+  timer = setTimeout(load, items.some((d) => d.state === 'running') ? 800 : 3000);
+};
 K.call('settings.get').then((s) => { K.$('#where').textContent = 'Saving to ' + s.settings.download_dir; });
 K.$('#list').addEventListener('click', (e) => {
   const t = e.target;
-  if (t.dataset.cancel) K.call('downloads.cancel', { id: +t.dataset.cancel });
+  if (t.dataset.cancel) K.call('downloads.cancel', { id: +t.dataset.cancel }).then(load);
   if (t.dataset.open) K.call('downloads.open', { path: t.dataset.open });
   if (t.dataset.show) K.call('downloads.open', { path: t.dataset.show, folder: true });
   if (t.dataset.retry) K.open(t.dataset.retry);
 });
 K.$('#clear').onclick = async () => { await K.call('downloads.clear'); load(); };
-load(); setInterval(load, 800);
+load();
 </script>
