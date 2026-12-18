@@ -348,11 +348,11 @@ pub fn picker(win: &Rc<BrowserWindow>) {
     if win.private {
         return;
     }
-    let anchor = win.notebook.action_widget(gtk::PackType::End).filter(|w| w.is_mapped());
-    let Some(anchor) = anchor else {
+    let anchor = win.strip.plus.clone();
+    if !anchor.is_mapped() {
         win.open_palette("container ");
         return;
-    };
+    }
     let (pop, col) = popover(&anchor);
     col.pack_start(&heading("New tab in container"), false, false, 0);
     for c in all() {

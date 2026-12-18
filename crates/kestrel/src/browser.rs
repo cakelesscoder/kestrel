@@ -68,9 +68,9 @@ pub struct BrowserWindow {
     toolbar: gtk::Box,
     outer: gtk::Box,
     chrome: gtk::Box,
-    /// Permanent start action widget of the notebook: GTK3 can't remove an action widget,
-    /// so the chrome bar moves in and out of this box for the one-row layout.
-    tab_start: gtk::Box,
+    /// The pages and the tab strip.
+    body: gtk::Box,
+    pub strip: Rc<crate::tabstrip::Strip>,
     menu_btn: RefCell<Option<gtk::MenuButton>>,
     url_holder: gtk::Box,
     url: gtk::Entry,
@@ -180,10 +180,11 @@ impl BrowserWindow {
         progress.set_no_show_all(true);
 
         let notebook = gtk::Notebook::new();
-        notebook.set_scrollable(true);
         notebook.set_show_border(false);
-        notebook.set_group_name(Some(if private { "kestrel-private" } else { "kestrel" }));
-        notebook.popup_disable();
+        let strip = crate::tabstrip::Strip::new(&notebook);
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        body.pack_start(&strip.row, false, false, 0);
+        body.pack_start(&notebook, true, true, 0);
 
         // Find bar
         let findbar = gtk::Revealer::new();
@@ -250,7 +251,7 @@ impl BrowserWindow {
 
         let overlay = gtk::Overlay::new();
         let main = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        main.pack_start(&notebook, true, true, 0);
+        main.pack_start(&body, true, true, 0);
         main.pack_start(&findbar, false, false, 0);
         overlay.add(&main);
         overlay.add_overlay(&palette);
@@ -264,41 +265,6 @@ impl BrowserWindow {
         chrome.pack_start(&progress, false, false, 0);
         outer.pack_start(&chrome, false, false, 0);
         outer.pack_start(&overlay, true, true, 0);
-        let tab_start = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        tab_start.set_no_show_all(true);
-        notebook.set_action_widget(&tab_start, gtk::PackType::Start);
-        // "+" at the end of the tab strip (Ctrl+T does the same).
-        let new_tab_btn = gtk::Button::from_icon_name(Some("list-add-symbolic"), gtk::IconSize::Menu);
-        new_tab_btn.set_relief(gtk::ReliefStyle::None);
-        new_tab_btn.set_tooltip_text(Some("New tab (Ctrl+T)"));
-        new_tab_btn.set_valign(gtk::Align::Center);
-        new_tab_btn.set_halign(gtk::Align::Center);
-        new_tab_btn.style_context().add_class("new-tab-btn");
-        new_tab_btn.show();
-        // The button floats over the tab strip just after the last tab. An invisible twin at the
-        // strip's end keeps room for it there, where it stops once the tabs fill the strip.
-        let new_tab_spot = gtk::Button::from_icon_name(Some("list-add-symbolic"), gtk::IconSize::Menu);
-        new_tab_spot.set_relief(gtk::ReliefStyle::None);
-        new_tab_spot.set_valign(gtk::Align::Center);
-        new_tab_spot.set_halign(gtk::Align::Center);
-        new_tab_spot.style_context().add_class("new-tab-btn");
-        new_tab_spot.set_opacity(0.0);
-        new_tab_spot.set_sensitive(false);
-        new_tab_spot.set_can_focus(false);
-        new_tab_spot.show();
-        notebook.set_action_widget(&new_tab_spot, gtk::PackType::End);
-        overlay.add_overlay(&new_tab_btn);
-        {
-            let nb = notebook.clone();
-            let spot = new_tab_spot.clone();
-            let btn = new_tab_btn.clone();
-            overlay.connect_get_child_position(move |ov, child| {
-                if child != btn.upcast_ref::<gtk::Widget>() {
-                    return None;
-                }
-                new_tab_btn_rect(ov, &nb, &spot, &btn)
-            });
-        }
         win.add(&outer);
 
         // Suggestions popover under the address bar
@@ -325,7 +291,8 @@ impl BrowserWindow {
             toolbar,
             outer,
             chrome,
-            tab_start,
+            body,
+            strip,
             menu_btn: RefCell::new(None),
             url_holder,
             url,
@@ -364,14 +331,14 @@ impl BrowserWindow {
         });
         {
             let w = Rc::downgrade(&bw);
-            new_tab_btn.connect_clicked(move |_| {
+            bw.strip.plus.connect_clicked(move |_| {
                 if let Some(b) = w.upgrade() {
                     b.new_tab("kestrel://newtab", true);
                 }
             });
             // Right-click: new tab in a container.
             let w = Rc::downgrade(&bw);
-            new_tab_btn.connect_button_press_event(move |_, ev| {
+            bw.strip.plus.connect_button_press_event(move |_, ev| {
                 if ev.button() == 3 {
                     if let Some(b) = w.upgrade() {
                         crate::containers::picker(&b);
@@ -403,6 +370,12 @@ impl BrowserWindow {
                         eprintln!("DEBUG CMD {cmd}");
                         match cmd.as_str() {
                             "@shield" => b.shield.set_active(true),
+                            "@strip" => eprintln!("{}", b.strip.debug()),
+                            c if c.starts_with("@scrolltabs ") => b.strip.scroll_by(c[12..].trim().parse().unwrap_or(0.0)),
+                            c if c.starts_with("@pointer") => {
+                                let mut n = c[8..].split_whitespace().filter_map(|n| n.parse().ok());
+                                b.strip.fake_pointer.set(Some((n.next().unwrap_or(-1), n.next().unwrap_or(-1))));
+                            }
                             "@starmenu" => crate::star_menu::show(&b, &b.star),
                             "@picker" => crate::containers::picker(&b),
                             "@downloads" => b.show_downloads_panel(),
@@ -451,12 +424,7 @@ impl BrowserWindow {
     /// Place and size everything from `Appearance` (called on start and on every change).
     pub fn apply_layout(&self) {
         let a = settings::get().appearance;
-        self.notebook.set_tab_pos(match a.tab_position.as_str() {
-            "left" => gtk::PositionType::Left,
-            "right" => gtk::PositionType::Right,
-            "bottom" => gtk::PositionType::Bottom,
-            _ => gtk::PositionType::Top,
-        });
+        self.strip.apply_layout(&self.body);
         for t in self.tabs.borrow().iter() {
             t.apply_tab_layout(&a);
         }
@@ -525,7 +493,7 @@ impl BrowserWindow {
         let single = a.single_row && !vertical;
         let bottom = a.url_position == "bottom";
         let target: gtk::Box = if single {
-            self.tab_start.clone()
+            self.strip.start.clone()
         } else if a.url_in_page {
             match self.current() {
                 Some(t) => t.root.clone(),
@@ -542,10 +510,10 @@ impl BrowserWindow {
             target.pack_start(&self.chrome, false, false, 0);
         }
         if single {
-            self.tab_start.show();
+            self.strip.start.show();
             self.chrome.show_all();
         } else {
-            self.tab_start.hide();
+            self.strip.start.hide();
             // Above or below the page.
             let n = target.children().len() as i32;
             target.reorder_child(&self.chrome, if bottom { n - 1 } else { 0 });
@@ -914,10 +882,8 @@ impl BrowserWindow {
     pub fn attach_tab(self: &Rc<Self>, tab: &Rc<Tab>, position: Option<u32>, select: bool) {
         *tab.win.borrow_mut() = Rc::downgrade(self);
         self.tabs.borrow_mut().push(tab.clone());
-        let idx = self.notebook.insert_page(&tab.root, Some(&tab.label), position);
-        self.notebook.set_tab_reorderable(&tab.root, true);
-        self.notebook.set_tab_detachable(&tab.root, false);
-        self.notebook.child_set_property(&tab.root, "tab-expand", &false);
+        let idx = self.notebook.insert_page(&tab.root, gtk::Widget::NONE, position);
+        self.strip.insert(tab, idx);
         if select {
             self.notebook.set_current_page(Some(idx));
         }
@@ -929,7 +895,7 @@ impl BrowserWindow {
         let fs = self.win.window().is_some_and(|w| w.state().contains(gdk::WindowState::FULLSCREEN));
         // A web app shows tabs only when it has more than one (e.g. a sign-in pop-up).
         let app = crate::apps::current().is_some();
-        self.notebook.set_show_tabs(!fs && (!app || self.tabs.borrow().len() > 1));
+        self.strip.row.set_visible(!fs && (!app || self.tabs.borrow().len() > 1));
     }
 
     fn insert_position(&self, opener: Option<&Rc<Tab>>) -> Option<u32> {
@@ -998,6 +964,7 @@ impl BrowserWindow {
             tab.root.remove(&self.chrome);
         }
         self.notebook.remove_page(Some(n));
+        self.strip.remove(tab);
         if self.chrome.parent().is_none() {
             self.place_chrome();
         }
@@ -1124,7 +1091,7 @@ impl BrowserWindow {
             self.toolbar.show();
             let a = settings::get().appearance;
             if a.single_row && !matches!(a.tab_position.as_str(), "left" | "right") {
-                self.notebook.set_show_tabs(true);
+                self.strip.row.set_visible(true);
             }
         }
         self.url.grab_focus();
@@ -1164,7 +1131,7 @@ impl BrowserWindow {
         self.fullscreen_page.set(on);
         if on {
             self.toolbar.hide();
-            self.notebook.set_show_tabs(false);
+            self.strip.row.set_visible(false);
             self.win.fullscreen();
         } else {
             self.toolbar.show();
@@ -2223,34 +2190,6 @@ pub fn context_menu(tab: &Rc<Tab>, menu: &ContextMenu, hit: &HitTestResult) {
     }
     let _ = js_str("");
     let _ = engine::WORLD;
-}
-
-/// Where the "+" goes (in `overlay` coordinates): just after the last tab, but no further
-/// than `spot`, its reserved place at the end of the strip. Off-screen when the strip is hidden.
-fn new_tab_btn_rect(overlay: &gtk::Overlay, nb: &gtk::Notebook, spot: &gtk::Button, btn: &gtk::Button) -> Option<gtk::Rectangle> {
-    const GAP: i32 = 4;
-    let sa = spot.allocation();
-    let (w, h) = if sa.width() > 1 { (sa.width(), sa.height()) } else { (btn.preferred_width().1, btn.preferred_height().1) };
-    let hidden = gtk::Rectangle::new(-1000, -1000, w, h);
-    if !nb.shows_tabs() || !spot.is_mapped() {
-        return Some(hidden);
-    }
-    let Some((sx, sy)) = spot.translate_coordinates(overlay, 0, 0) else { return Some(hidden) };
-    let n = nb.n_pages();
-    let last = (n > 0).then(|| nb.nth_page(Some(n - 1))).flatten().and_then(|p| nb.tab_label(&p)).filter(|l| l.is_mapped());
-    let vertical = matches!(nb.tab_pos(), gtk::PositionType::Left | gtk::PositionType::Right);
-    let (mut x, mut y) = (sx, sy);
-    if let Some(l) = last {
-        let la = l.allocation();
-        if let Some((lx, ly)) = l.translate_coordinates(overlay, la.width(), la.height()) {
-            if vertical {
-                y = (ly + GAP).min(sy);
-            } else {
-                x = (lx + GAP).min(sx);
-            }
-        }
-    }
-    Some(gtk::Rectangle::new(x, y, w, h))
 }
 
 /// Change a toolbar button's icon in place (a new image on every progress tick was wasteful).

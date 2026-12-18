@@ -455,7 +455,7 @@ fn gtk_css(p: &Palette, a: &Appearance) -> String {
         }
     };
     let close_css = match a.tab_close.as_str() {
-        "hover" => ".kestrel notebook > header > tabs > tab button { opacity: 0; }\n.kestrel notebook > header > tabs > tab:hover button, .kestrel notebook > header > tabs > tab:checked:hover button { opacity: 1; }".to_string(),
+        "hover" => ".kestrel notebook > header > tabs > tab button { opacity: 0; }\n.kestrel notebook > header > tabs > tab:hover button, .kestrel notebook > header > tabs > tab:checked:hover button, .kestrel .tab-under button { opacity: 1; }".to_string(),
         "selected" => ".kestrel notebook > header > tabs > tab button { opacity: 0; }\n.kestrel notebook > header > tabs > tab:checked button { opacity: 1; }".to_string(),
         _ => String::new(),
     };
@@ -472,7 +472,6 @@ fn gtk_css(p: &Palette, a: &Appearance) -> String {
         String::new()
     };
     let header_size = if vertical { format!("min-width: {}px;", a.tab_vertical_width) } else { String::new() };
-    let tab_width = if vertical { String::new() } else { format!("min-width: {}px;", a.tab_min_width) };
 
     // ----- address bar -----
     let (url_bg, url_border, url_focus_bg, url_focus_border) = match a.url_style.as_str() {
@@ -502,18 +501,21 @@ window.kestrel decoration {{ box-shadow: none; }}
 .kestrel progressbar.loadbar trough {{ min-height: 2px; background: transparent; border: none; }}
 .kestrel progressbar.loadbar progress {{ min-height: 2px; background-image: linear-gradient(to right, {accent}, {accent2}); border: none; border-radius: 0; }}
 .kestrel notebook {{ background: transparent; border: none; }}
-.kestrel notebook > header {{ background-color: {tabs_bg}; border: none; box-shadow: none; padding: 3px 5px; {header_border} {header_size} }}
+.kestrel .tabstrip {{ background-color: {tabs_bg}; padding: 3px 5px; {header_border} }}
+.kestrel .tabstrip scrolledwindow, .kestrel .tabstrip viewport {{ background: transparent; border: none; }}
+.kestrel .tabstrip overshoot, .kestrel .tabstrip undershoot {{ background: none; border: none; box-shadow: none; }}
+.kestrel notebook > header {{ background: transparent; border: none; box-shadow: none; padding: 0; {header_size} }}
 .kestrel notebook > header > tabs {{ margin: 0; }}
 .kestrel notebook > header > tabs > tab, .kestrel notebook > header > tabs > tab:focus {{ outline: none; outline-width: 0; border-width: 0; border-style: none; border-image: none; }}
-.kestrel notebook > header > tabs > tab {{ background-color: transparent; background-image: none; color: {muted}; box-shadow: none; border-radius: {tab_radius}; margin: {tg}px {tgh}px; padding: {tpv}px 9px; min-height: 0; {tab_width} }}
+.kestrel notebook > header > tabs > tab {{ background-color: transparent; background-image: none; color: {muted}; box-shadow: none; border-radius: {tab_radius}; margin: {tg}px {tgh}px; padding: {tpv}px 9px; min-height: 0; }}
 .kestrel notebook > header > tabs > tab:hover {{ background-color: {hover}; color: {fg}; }}
 .kestrel notebook > header > tabs > tab:checked {{ background-color: {sel_bg}; color: {fg}; {indicator} }}
 .kestrel notebook > header > tabs > arrow {{ color: {fg}; }}
 .kestrel notebook > stack {{ background: transparent; }}
 .kestrel notebook > header > tabs > tab button {{ min-height: 16px; min-width: 16px; padding: 0; margin: 0 0 0 4px; border: none; background: transparent; box-shadow: none; color: {muted}; border-radius: 6px; }}
 .kestrel notebook > header > tabs > tab button:hover {{ background: {hover}; color: {fg}; }}
-.kestrel notebook > header button.new-tab-btn, .kestrel overlay > button.new-tab-btn {{ min-height: 22px; min-width: 22px; padding: 2px; margin: 2px 6px; border: none; background: transparent; box-shadow: none; color: {muted}; border-radius: 8px; }}
-.kestrel notebook > header button.new-tab-btn:hover, .kestrel overlay > button.new-tab-btn:hover {{ background: {hover}; color: {fg}; }}
+.kestrel .tabstrip > button.new-tab-btn {{ min-height: 22px; min-width: 22px; padding: 2px; margin: 2px 6px; border: none; background: transparent; box-shadow: none; color: {muted}; border-radius: 8px; }}
+.kestrel .tabstrip > button.new-tab-btn:hover {{ background: {hover}; color: {fg}; }}
 {close_css}
 .kestrel .tab-title {{ font-size: 0.93em; }}
 .kestrel .tab-pinned .tab-title {{ font-size: 0; }}

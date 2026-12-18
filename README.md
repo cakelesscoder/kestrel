@@ -92,6 +92,9 @@ ready for daily use.
   checks by fetching a tiny file from Mozilla (`detectportal.firefox.com`) at start, when the
   network changes and when a page fails; turn it off in Settings → Privacy & security. `:network-login`
   opens the login page by hand.
+- Tabs shrink as more open (down to the minimum width in Appearance), then the strip scrolls
+  with the wheel or touchpad without switching tabs. After closing a tab the next one's close
+  button is right under the pointer.
 - Right-click the bookmark star to remove or edit the page's bookmark.
 - Sites that need third-party cookies (e.g. claude.ai artifacts) get an "Allow cookies"
   banner; the exception is per site and can be removed from the shield menu or Settings.

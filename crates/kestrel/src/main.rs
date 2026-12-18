@@ -24,6 +24,7 @@ mod session;
 mod settings;
 mod star_menu;
 mod tab;
+mod tabstrip;
 mod theme;
 mod translate;
 mod wk;

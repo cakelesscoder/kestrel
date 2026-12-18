@@ -33,6 +33,8 @@ pub struct Tab {
     status: gtk::Label,
     badge: gtk::Label,
     pub label: gtk::EventBox,
+    /// Its empty page in the tab strip (tabstrip.rs).
+    pub strip_page: gtk::Box,
     label_box: gtk::Box,
     icon: gtk::Image,
     audio: gtk::Image,
@@ -137,6 +139,7 @@ impl Tab {
             status,
             badge,
             label,
+            strip_page: gtk::Box::new(gtk::Orientation::Horizontal, 0),
             label_box,
             icon,
             audio,
@@ -209,18 +212,22 @@ impl Tab {
         // Roughly 7.5 px a character at the default size; icon, close and padding ≈ 64 px.
         let px_to_chars = |px: u32| (((px as f64 - 64.0) / (7.5 * a.font_scale)).round() as i32).max(1);
         if vertical {
+            self.label_box.set_size_request(-1, -1);
             let c = px_to_chars(a.tab_vertical_width);
             self.title_label.set_width_chars(c);
             self.title_label.set_max_width_chars(c);
         } else {
-            // GTK3's notebook gives tabs their minimum width and scrolls instead of shrinking,
-            // so tabs are as wide as the max; CSS keeps them at least `tab_min_width`.
-            let c = px_to_chars(a.tab_max_width);
-            self.title_label.set_width_chars(c);
-            self.title_label.set_max_width_chars(c);
+            // The strip sets the width (set_tab_width); the title fills what's left of it.
+            self.title_label.set_width_chars(0);
+            self.title_label.set_max_width_chars(1);
         }
         self.icon.set_visible(a.tab_icons || self.pinned.get());
         self.close.set_visible(a.tab_close != "never" && !self.pinned.get());
+    }
+
+    /// Width of the tab's contents, for tabs along the top or bottom.
+    pub fn set_tab_width(&self, px: i32) {
+        self.label_box.set_size_request(px, -1);
     }
 
     pub fn view(&self) -> Option<WebView> {
