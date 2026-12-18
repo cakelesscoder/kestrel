@@ -19,8 +19,10 @@ mod pdf;
 mod quit;
 mod screenshot;
 mod pip;
+mod portal;
 mod session;
 mod settings;
+mod star_menu;
 mod tab;
 mod theme;
 mod translate;
@@ -181,6 +183,7 @@ fn main() -> glib::ExitCode {
         session::start_autosave();
         discard_timer();
         theme::on_change(internal::refresh_internal_pages);
+        portal::init();
     });
 
     app.connect_command_line(|app, cl| {

@@ -48,6 +48,7 @@ const sections = [
     ['itp', 'bool', 'Intelligent Tracking Prevention', 'WebKit\'s anti-tracking: cookies of known trackers are partitioned and purged.'],
     ['block_third_party_cookies', 'bool', 'Block third-party cookies'],
     ['https_only', 'bool', 'HTTPS-only', 'Upgrade every address to HTTPS; you\'re asked before using plain HTTP.'],
+    ['portal_check', 'bool', 'Offer to open Wi-Fi login pages', 'Notices when a network (hotel, airport, café) wants you to log in first. To check, Kestrel fetches a tiny file from Mozilla at start, when the network changes and when a page fails to load.'],
     ['strip_tracking_params', 'bool', 'Remove tracking parameters from links', 'utm_*, fbclid, gclid… using the ClearURLs rules.'],
     ['webrtc', 'bool', 'WebRTC (video calls)', 'Off by default: it can reveal your local IP address. Turn on per site from the shield menu.'],
     ['autoplay', 'select', 'Autoplay', '', [['allow', 'Allow'], ['block-audible', 'Block audible'], ['block', 'Block all']]],

@@ -300,7 +300,7 @@ pub fn link_submenu(win: &Rc<BrowserWindow>, link: &str) -> Option<ContextMenuIt
     Some(ContextMenuItem::with_submenu("Open link in container", &sub))
 }
 
-fn menu_button(label: &str, color: Option<&str>) -> gtk::Button {
+pub(crate) fn menu_button(label: &str, color: Option<&str>) -> gtk::Button {
     let b = gtk::Button::new();
     b.set_relief(gtk::ReliefStyle::None);
     b.style_context().add_class("kmenu-item");
@@ -319,7 +319,7 @@ fn menu_button(label: &str, color: Option<&str>) -> gtk::Button {
     b
 }
 
-fn popover(relative: &impl IsA<gtk::Widget>) -> (gtk::Popover, gtk::Box) {
+pub(crate) fn popover(relative: &impl IsA<gtk::Widget>) -> (gtk::Popover, gtk::Box) {
     ensure_css();
     let pop = gtk::Popover::new(Some(relative));
     pop.style_context().add_class("kestrel-pop");

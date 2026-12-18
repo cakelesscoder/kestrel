@@ -62,6 +62,10 @@ pub struct Tab {
     pub related: Cell<bool>,
     /// The next commit is Kestrel's own content (error page, reader view): not history.
     pub alt_pending: Cell<bool>,
+    /// Showing a network's login page: those are often plain HTTP, so no HTTPS upgrade.
+    pub portal: Cell<bool>,
+    /// Already offered the network's login page for the page that failed here.
+    pub portal_asked: Cell<bool>,
     /// Container id (own cookies and storage); None = normal browsing.
     pub container: RefCell<Option<String>>,
 }
@@ -156,6 +160,8 @@ impl Tab {
             frame_gesture: Cell::new(None),
             related: Cell::new(false),
             alt_pending: Cell::new(false),
+            portal: Cell::new(false),
+            portal_asked: Cell::new(false),
             container: RefCell::new(None),
         });
         tab.apply_tab_layout(&settings::get().appearance);
@@ -473,6 +479,22 @@ impl Tab {
         }
     }
 
+    /// Like `infobar_keep`, with a name ("keep…") to close it by later.
+    pub fn infobar_named(&self, name: &str, text: &str, actions: Vec<Action>) {
+        self.infobar(text, actions);
+        if let Some(last) = self.infobars.children().last() {
+            last.set_widget_name(name);
+        }
+    }
+
+    pub fn close_infobar(&self, name: &str) {
+        for c in self.infobars.children() {
+            if c.widget_name() == name {
+                unsafe { c.destroy() };
+            }
+        }
+    }
+
     #[allow(dead_code)]
     pub fn clear_infobars(&self) {
         for c in self.infobars.children() {
@@ -571,6 +593,8 @@ impl Tab {
             );
             let _ = cert;
             t.show_error_html(v, &html, uri);
+            t.portal_asked.set(false);
+            crate::portal::load_failed(&t, uri);
             true
         });
 
@@ -805,7 +829,7 @@ impl Tab {
                     v.set_zoom_level(zoom);
                 }
                 let alt = self.alt_pending.replace(false);
-                if !self.private && !internal && !alt && !uri.starts_with("about:") {
+                if !self.private && !internal && !alt && !self.portal.get() && !uri.starts_with("about:") {
                     let title = v.title().map(|t| t.to_string()).unwrap_or_default();
                     db::record_visit(&uri, &title, self.typed.replace(false));
                 }
@@ -860,6 +884,8 @@ impl Tab {
         {
             return false;
         }
+        self.portal_asked.set(false);
+        crate::portal::load_failed(self, uri);
         let host = engine::host_of(uri);
         let h = format!("<b>{}</b>", db::html_escape(&host));
         let kind = LoadErrorKind::of(err);
@@ -1040,7 +1066,7 @@ impl Tab {
 
     /// HTTPS-only: the HTTPS address to load instead of a plain-HTTP one.
     fn https_upgrade(&self, uri: &str) -> Option<String> {
-        if !settings::get().https_only || !uri.starts_with("http://") {
+        if !settings::get().https_only || self.portal.get() || !uri.starts_with("http://") {
             return None;
         }
         let host = engine::host_of(uri);

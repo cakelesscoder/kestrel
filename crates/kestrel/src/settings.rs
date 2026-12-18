@@ -101,6 +101,8 @@ pub struct Settings {
     pub itp: bool,
     pub block_third_party_cookies: bool,
     pub https_only: bool,
+    /// Notice Wi-Fi login pages (fetches a tiny file from Mozilla's detection server).
+    pub portal_check: bool,
     pub strip_tracking_params: bool,
     pub webrtc: bool,
     /// "allow" | "block-audible" | "block".
@@ -182,6 +184,7 @@ impl Default for Settings {
             itp: true,
             block_third_party_cookies: true,
             https_only: true,
+            portal_check: true,
             strip_tracking_params: true,
             webrtc: false,
             autoplay: "block-audible".into(),

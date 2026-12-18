@@ -403,6 +403,7 @@ impl BrowserWindow {
                         eprintln!("DEBUG CMD {cmd}");
                         match cmd.as_str() {
                             "@shield" => b.shield.set_active(true),
+                            "@starmenu" => crate::star_menu::show(&b, &b.star),
                             "@picker" => crate::containers::picker(&b),
                             "@downloads" => b.show_downloads_panel(),
                             "@dlclear" => {
@@ -577,6 +578,16 @@ impl BrowserWindow {
             }
         }));
         self.star.connect_clicked(with!(|me: &Rc<Self>| me.bookmark_popover()));
+        let w2 = w.clone();
+        self.star.connect_button_press_event(move |b, ev| {
+            if ev.button() != 3 {
+                return glib::Propagation::Proceed;
+            }
+            if let Some(me) = w2.upgrade() {
+                crate::star_menu::show(&me, b);
+            }
+            glib::Propagation::Stop
+        });
         self.downloads_btn.connect_clicked(with!(|me: &Rc<Self>| me.show_downloads_panel()));
         let w2 = w.clone();
         self.shield.connect_toggled(move |b| {

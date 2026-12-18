@@ -87,6 +87,12 @@ ready for daily use.
 - Downloads panel (like Firefox's): drops down from the toolbar when a download starts, with
   progress on the button, open / show in folder / cancel, and Remove or Clear all (cleared
   entries stay cleared; files are never touched).
+- **Wi-Fi login pages:** on hotel, airport or café networks that want a login first, Kestrel
+  offers to open the login page, then reloads the pages that failed once you're online. It
+  checks by fetching a tiny file from Mozilla (`detectportal.firefox.com`) at start, when the
+  network changes and when a page fails; turn it off in Settings → Privacy & security. `:network-login`
+  opens the login page by hand.
+- Right-click the bookmark star to remove or edit the page's bookmark.
 - Sites that need third-party cookies (e.g. claude.ai artifacts) get an "Allow cookies"
   banner; the exception is per site and can be removed from the shield menu or Settings.
 

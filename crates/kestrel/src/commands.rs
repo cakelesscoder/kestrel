@@ -37,6 +37,7 @@ const LIST: &[Cmd] = &[
     Cmd { name: "dark", title: "Dark mode on this site (on / off)", keys: "" },
     Cmd { name: "pip", title: "Picture-in-picture (pop the video out)", keys: "Ctrl+Alt+P" },
     Cmd { name: "bookmark", title: "Bookmark this page", keys: "Ctrl+D  m" },
+    Cmd { name: "bookmark-remove", title: "Remove this page's bookmark", keys: "" },
     Cmd { name: "history", title: "History", keys: "Ctrl+H" },
     Cmd { name: "bookmarks", title: "Bookmarks", keys: "Ctrl+Shift+O" },
     Cmd { name: "downloads", title: "Downloads", keys: "Ctrl+J" },
@@ -83,6 +84,7 @@ const LIST: &[Cmd] = &[
     Cmd { name: "update-lists", title: "Update block lists now", keys: "" },
     Cmd { name: "theme-reload", title: "Reload Pywal colours", keys: "" },
     Cmd { name: "search-selection", title: "Search for selected text", keys: "" },
+    Cmd { name: "network-login", title: "Open the network's login page (Wi-Fi)", keys: "" },
     Cmd { name: "quit", title: "Quit Kestrel", keys: "Ctrl+Q" },
 ];
 
@@ -215,6 +217,12 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
             }
         }
         "bookmark" => win.bookmark_popover(),
+        "bookmark-remove" => {
+            if let Some(t) = &tab {
+                crate::star_menu::remove(win, &t.uri());
+            }
+        }
+        "network-login" => crate::portal::open_login(win),
         "install-app" => {
             if let Some(t) = &tab {
                 crate::apps::install(win, t);
