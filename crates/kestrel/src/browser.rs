@@ -1278,47 +1278,72 @@ impl BrowserWindow {
 
     // ---------- suggestions ----------
 
+    /// Show `items` in `list`, changing its rows in place: rebuilding them on every keystroke
+    /// made the list flicker. Spare rows are hidden, for the next longer list.
     fn fill_list(list: &gtk::ListBox, items: &[Suggestion], focusable: bool) {
-        for c in list.children() {
-            list.remove(&c);
+        for (i, s) in items.iter().enumerate() {
+            let row = list.row_at_index(i as i32).unwrap_or_else(|| Self::suggestion_row(list, focusable));
+            Self::set_suggestion_row(&row, s);
+            row.show();
         }
-        for s in items {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-            let kind = gtk::Label::new(Some(s.kind));
-            kind.style_context().add_class("kind");
-            kind.set_width_chars(9);
-            kind.set_xalign(0.0);
-            let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            let t = gtk::Label::new(Some(&s.title));
-            t.set_xalign(0.0);
-            t.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        for r in list.children().iter().skip(items.len()) {
+            r.hide();
+        }
+        match list.row_at_index(0) {
+            Some(r) if !items.is_empty() => list.select_row(Some(&r)),
+            _ => list.unselect_all(),
+        }
+    }
+
+    /// A new, empty row at the end of `list`: the kind, then the title over the address.
+    fn suggestion_row(list: &gtk::ListBox, focusable: bool) -> gtk::ListBoxRow {
+        let bx = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let kind = gtk::Label::new(None);
+        kind.style_context().add_class("kind");
+        kind.set_width_chars(9);
+        kind.set_xalign(0.0);
+        let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        for (class, ellipsize) in [(None, gtk::pango::EllipsizeMode::End), (Some("sub"), gtk::pango::EllipsizeMode::Middle)] {
+            let l = gtk::Label::new(None);
+            if let Some(c) = class {
+                l.style_context().add_class(c);
+            }
+            l.set_xalign(0.0);
+            l.set_ellipsize(ellipsize);
             // Without a max width, an ellipsized label still asks for its full text's width,
             // so one long title made the list as wide as the screen.
-            t.set_max_width_chars(1);
-            col.pack_start(&t, false, false, 0);
-            if !s.sub.is_empty() {
-                let sub = gtk::Label::new(Some(&s.sub));
-                sub.style_context().add_class("sub");
-                sub.set_xalign(0.0);
-                sub.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-                sub.set_max_width_chars(1);
-                col.pack_start(&sub, false, false, 0);
-            }
-            kind.style_context().add_class(&format!("kind-{}", s.kind.to_lowercase()));
-            row.pack_start(&kind, false, false, 0);
-            row.pack_start(&col, true, true, 0);
-            list.add(&row);
-            if !focusable {
-                // Clicking a suggestion mustn't take focus from the address bar.
-                if let Some(r) = row.parent() {
-                    r.set_can_focus(false);
-                }
+            l.set_max_width_chars(1);
+            col.pack_start(&l, false, false, 0);
+        }
+        bx.pack_start(&kind, false, false, 0);
+        bx.pack_start(&col, true, true, 0);
+        let row = gtk::ListBoxRow::new();
+        // Clicking a suggestion mustn't take focus from the address bar.
+        row.set_can_focus(focusable);
+        row.add(&bx);
+        row.show_all();
+        list.add(&row);
+        row
+    }
+
+    fn set_suggestion_row(row: &gtk::ListBoxRow, s: &Suggestion) {
+        let labels = |b: &gtk::Box| b.children().into_iter().filter_map(|c| c.downcast::<gtk::Label>().ok()).collect::<Vec<_>>();
+        let Some(bx) = row.child().and_then(|c| c.downcast::<gtk::Box>().ok()) else { return };
+        let Some(col) = bx.children().into_iter().find_map(|c| c.downcast::<gtk::Box>().ok()) else { return };
+        let (kinds, texts) = (labels(&bx), labels(&col));
+        let ([kind], [title, sub]) = (&kinds[..], &texts[..]) else { return };
+        if kind.text() != s.kind {
+            let ctx = kind.style_context();
+            ctx.remove_class(&format!("kind-{}", kind.text().to_lowercase()));
+            ctx.add_class(&format!("kind-{}", s.kind.to_lowercase()));
+            kind.set_text(s.kind);
+        }
+        for (l, text) in [(title, &s.title), (sub, &s.sub)] {
+            if l.text() != text.as_str() {
+                l.set_text(text);
             }
         }
-        list.show_all();
-        if let Some(r) = list.row_at_index(0) {
-            list.select_row(Some(&r));
-        }
+        sub.set_visible(!s.sub.is_empty());
     }
 
     /// Suggestions as the address bar changes. Tabs and bookmarks are instant; history is
@@ -1397,28 +1422,43 @@ impl BrowserWindow {
 
     fn show_suggestions(self: &Rc<Self>, text: &str, hist: Vec<db::Entry>) {
         let out = self.build_suggestions(text, hist);
+        let shown = self.suggest_pop.is_visible();
+        let height = self.suggest_scroll.allocated_height();
         Self::fill_list(&self.suggest_list, &out, false);
         *self.suggestions.borrow_mut() = out;
         *self.suggest_for.borrow_mut() = text.to_string();
         // Follow the address bar, but never wider than the window, nor taller than the room
-        // under the bar (GTK3 popovers can't leave the window). Popovers keep their largest
-        // size, so drop it and size again each time.
+        // under the bar (GTK3 popovers can't leave the window).
         let win_w = self.win.allocated_width();
         let width = self.url.allocated_width().min(win_w - 32).max(320.min(win_w - 16));
         self.suggest_list.set_size_request(width - 16, -1);
         let below = self.url.translate_coordinates(&self.win, 0, self.url.allocated_height()).map(|(_, y)| y).unwrap_or(0);
         let above = self.url.translate_coordinates(&self.win, 0, 0).map(|(_, y)| y).unwrap_or(0);
         let room = (self.win.allocated_height() - below).max(above) - 40;
-        self.suggest_scroll.set_max_content_height(room.clamp(120, 560));
+        let max = room.clamp(120, 560);
+        // Grow at once, but shrink only after a pause in typing: a list that changes height
+        // with every letter flickers.
+        self.suggest_scroll.set_min_content_height(-1);
+        self.suggest_scroll.set_max_content_height(max);
+        if shown {
+            self.suggest_scroll.set_min_content_height(height.min(max));
+            let (w, generation) = (Rc::downgrade(self), self.suggest_gen.get());
+            glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+                if let Some(me) = w.upgrade().filter(|me| me.suggest_gen.get() == generation) {
+                    me.suggest_scroll.set_min_content_height(-1);
+                    // Popovers keep their largest size until asked to size again.
+                    me.suggest_pop.queue_resize();
+                }
+            });
+        }
         self.suggest_scroll.vadjustment().set_value(0.0);
         // Open towards the page: up when the bar is at the bottom.
         let pos = if self.win.allocated_height() - below < above { gtk::PositionType::Top } else { gtk::PositionType::Bottom };
         if self.suggest_pop.position() != pos {
             self.suggest_pop.set_position(pos);
         }
-        self.suggest_pop.set_size_request(-1, -1);
-        self.suggest_pop.queue_resize();
-        if !self.suggest_pop.is_visible() {
+        if !shown {
+            self.suggest_pop.queue_resize();
             self.suggest_pop.popup();
             // Popover steals focus in GTK3; keep typing in the entry.
             self.url.grab_focus_without_selecting();

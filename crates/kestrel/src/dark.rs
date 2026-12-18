@@ -25,9 +25,10 @@ use crate::wk::*;
 use webkit2gtk::{UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime, UserStyleLevel, UserStyleSheet, WebView};
 
 const DARK_JS: &str = include_str!("js/dark.js");
+const CANVAS_JS: &str = include_str!("js/canvas.js");
 
-/// What white turns into under the lightness filter: the view's background while a dark page
-/// loads, so there is no white flash before the first paint.
+/// The view's background while any page loads, so a slow one isn't a white screen. It's also
+/// what white turns into under the lightness filter, so darkened pages keep it.
 const DARK_BG: (f64, f64, f64) = (51.0 / 255.0, 51.0 / 255.0, 51.0 / 255.0);
 
 const DARK_CSS: &str = "\
@@ -92,6 +93,7 @@ pub fn attach(ucm: &UserContentManager, private: bool) {
             .clone()
     });
     ucm.add_style_sheet(&sheet);
+    ucm.add_script(&UserScript::for_world(CANVAS_JS, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, crate::engine::WORLD, &[], &[]));
 }
 
 /// Settings changed (global switch or a site's choice): new pages get the new script, and
@@ -109,7 +111,7 @@ pub fn refresh() {
         }
         t.run(&format!("window.KestrelDark && KestrelDark.update({})", config(t.private)));
         if let Some(v) = t.view() {
-            set_background(&v, &t.uri(), t.private);
+            set_background(&t, &v, &t.uri());
         }
     }
 }
@@ -121,18 +123,39 @@ pub fn site_key_changed(key: &str) {
     }
 }
 
-fn set_background(v: &WebView, uri: &str, private: bool) {
-    if !(uri.starts_with("http:") || uri.starts_with("https:") || uri.starts_with("file:")) {
+fn set_background(tab: &Tab, v: &WebView, uri: &str) {
+    // Internal pages are see-through (tab.rs).
+    if uri.starts_with("kestrel:") {
         return;
     }
-    let host = crate::engine::host_of(uri);
-    let (r, g, b) = if enabled_for(&host, private) { DARK_BG } else { (1.0, 1.0, 1.0) };
+    let web = uri.starts_with("http:") || uri.starts_with("https:") || uri.starts_with("file:");
+    let darkened = web && enabled_for(&crate::engine::host_of(uri), tab.private);
+    let (r, g, b) = if tab.canvas_light.get() && !darkened { (1.0, 1.0, 1.0) } else { DARK_BG };
     v.set_background_color(&gtk::gdk::RGBA::new(r, g, b, 1.0));
 }
 
-/// After a page commits: a dark view background under dark pages (no white flash).
+/// After a page commits: dark until js/canvas.js says it has something to show on white.
 pub fn on_committed(tab: &Rc<Tab>, v: &WebView, uri: &str) {
-    set_background(v, uri, tab.private);
+    tab.canvas_light.set(false);
+    set_background(tab, v, uri);
+}
+
+/// js/canvas.js: the page has something to show, and expects this behind it.
+pub fn canvas(tab: &Tab, light: bool) {
+    tab.canvas_light.set(light);
+    if let Some(v) = tab.view() {
+        set_background(tab, &v, &tab.uri());
+    }
+}
+
+/// After a page finishes: with JavaScript off nothing reports, so assume a normal white page.
+pub fn on_finished(tab: &Rc<Tab>) {
+    let (w, uri) = (Rc::downgrade(tab), tab.uri());
+    tab.eval("!!window.KestrelCanvas", move |r| {
+        if let Some(t) = w.upgrade().filter(|t| r.as_deref() != Some("true") && t.uri() == uri) {
+            canvas(&t, true);
+        }
+    });
 }
 
 /// Set (Some) or clear (None) this site's choice.

@@ -66,6 +66,8 @@ pub struct Tab {
     pub portal: Cell<bool>,
     /// Already offered the network's login page for the page that failed here.
     pub portal_asked: Cell<bool>,
+    /// The page has something to show and expects white behind it (js/canvas.js).
+    pub canvas_light: Cell<bool>,
     /// Container id (own cookies and storage); None = normal browsing.
     pub container: RefCell<Option<String>>,
 }
@@ -160,6 +162,7 @@ impl Tab {
             frame_gesture: Cell::new(None),
             related: Cell::new(false),
             alt_pending: Cell::new(false),
+            canvas_light: Cell::new(false),
             portal: Cell::new(false),
             portal_asked: Cell::new(false),
             container: RefCell::new(None),
@@ -820,9 +823,10 @@ impl Tab {
             }
             LoadEvent::Committed => {
                 let internal = uri.starts_with("kestrel:");
-                // Internal pages are see-through so the window's tint and blur show.
-                let bg = if internal { gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0) } else { gtk::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0) };
-                v.set_background_color(&bg);
+                if internal {
+                    // See-through so the window's tint and blur show; others: dark::on_committed.
+                    v.set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+                }
                 let host = engine::host_of(&uri);
                 let zoom = db::site_get(&host, "zoom").and_then(|z| z.parse().ok()).unwrap_or(settings::get().default_zoom);
                 if (v.zoom_level() - zoom).abs() > 0.001 {
@@ -846,6 +850,7 @@ impl Tab {
                 engine::refresh_cookie_exception();
             }
             LoadEvent::Finished => {
+                crate::dark::on_finished(self);
                 let p = crate::theme::palette();
                 let hex = crate::theme::css_rgb;
                 self.run(&format!(
@@ -1222,6 +1227,7 @@ impl Tab {
                     _ => {}
                 }
             }
+            "canvas" => crate::dark::canvas(self, msg["light"].as_bool().unwrap_or(true)),
             "needs-webgpu" => self.offer_webgpu(),
             "frame-gesture" => self.frame_gesture.set(Some(Instant::now())),
             "top-gesture" => self.frame_gesture.set(None),
