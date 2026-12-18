@@ -1257,7 +1257,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -1286,7 +1286,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-privacy"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "form_urlencoded",
  "regex",
@@ -1298,7 +1298,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-translate"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fxtranslate",
  "serde_json",
@@ -1308,7 +1308,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-vault"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "futures-lite",
