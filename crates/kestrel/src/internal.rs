@@ -311,6 +311,21 @@ pub fn handle_message(tab: &Rc<Tab>, msg: &Value) {
         "apps.list" => Ok(crate::apps::list_json()),
         "apps.open" => crate::apps::launch(&s("id")).map(|_| Value::Null),
         "apps.remove" => crate::apps::remove(&s("id")).map(|_| Value::Null),
+        "update.status" => Ok(crate::update::status()),
+        "update.check" => {
+            crate::update::check(false);
+            Ok(crate::update::status())
+        }
+        "update.install" => {
+            crate::update::start_install();
+            Ok(crate::update::status())
+        }
+        "update.restart" => {
+            crate::update::restart();
+            Ok(Value::Null)
+        }
+        "ffsync.status" => Ok(crate::ffsync::status()),
+        "ffsync.setup" => crate::ffsync::set_up().map(|_| crate::ffsync::status()),
         "import.profiles" => {
             crate::features::background(
                 || crate::import::profiles().iter().map(crate::import::summary).collect::<Vec<_>>(),

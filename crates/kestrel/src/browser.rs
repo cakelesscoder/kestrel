@@ -379,6 +379,7 @@ impl BrowserWindow {
                             "@starmenu" => crate::star_menu::show(&b, &b.star),
                             "@picker" => crate::containers::picker(&b),
                             "@downloads" => b.show_downloads_panel(),
+                            "@restart-update" => crate::update::restart(),
                             "@dlclear" => {
                                 crate::downloads::clear_finished();
                                 crate::downloads_panel::refresh_all();

@@ -83,6 +83,11 @@ ready for daily use.
 - Import from Firefox, LibreWolf, Zen, Floorp or Waterfox (`kestrel://import`): bookmarks
   with folders and keywords, history, saved passwords (decrypted locally from key4.db, then
   stored in the system keyring; primary password supported) and cookies, so you stay signed in.
+- **Two-way Firefox sync:** bookmarks and history stay in step with Firefox on the same computer
+  through the Kestrel Sync add-on ([firefox-addon](firefox-addon/README.md)). Nothing goes online.
+- **Updates:** checks this page's releases once a day, verifies the download's SHA-256 and that it
+  runs here, installs it next to the old version (`kestrel.old`) and offers a restart that keeps
+  your tabs. Settings → General: automatic, tell me, or off. `:update` checks now.
 - Bookmarks with folders and keywords; bookmark import from Chromium/Chrome/Brave/Vivaldi or HTML; history with search; downloads page with live progress.
 - Downloads panel (like Firefox's): drops down from the toolbar when a download starts, with
   progress on the button, open / show in folder / cancel, and Remove or Clear all (cleared
@@ -162,6 +167,7 @@ under half the memory at idle.
 
 ```sh
 sudo pacman -S --needed webkit2gtk-4.1 gst-plugins-good gst-plugins-bad gst-libav  # engine + codecs
+sudo pacman -S --needed hunspell-en_au   # spelling: one hunspell package per language
 cargo build --release -p kestrel
 ./install.sh                     # → ~/Programs/Kestrel, launcher + `kestrel` command
 xdg-settings set default-web-browser kestrel.desktop   # optional
@@ -182,3 +188,7 @@ xdg-settings set default-web-browser kestrel.desktop   # optional
 Data: `~/.config/kestrel/settings.json`, `~/.local/share/kestrel/` (history/bookmarks
 SQLite, session, compiled filters, cookies), `~/.cache/kestrel/` (lists, translation
 models, web cache).
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).

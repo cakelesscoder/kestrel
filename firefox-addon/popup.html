@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+:root{color-scheme:light dark}
+body{font:menu;margin:0;padding:14px 16px;width:290px}
+h1{font-size:15px;margin:0 0 4px}
+#status{opacity:.8;margin-bottom:10px}
+label{display:flex;gap:8px;align-items:center;padding:4px 0}
+#held{border:1px solid #d9a13c;border-radius:8px;padding:10px;margin:10px 0}
+#held div{display:flex;gap:8px;margin-top:8px}
+button{font:inherit;padding:5px 12px}
+#sync{margin-top:10px;width:100%}
+[hidden]{display:none!important}
+</style>
+<h1>Kestrel Sync</h1>
+<div id="status"></div>
+<div id="held" hidden><span id="heldtext"></span><div><button id="delete">Delete them</button><button id="restore">Put them back</button></div></div>
+<label><input type="checkbox" id="bookmarks"> Bookmarks</label>
+<label><input type="checkbox" id="history"> History</label>
+<button id="sync">Sync now</button>
+<script src="popup.js"></script>

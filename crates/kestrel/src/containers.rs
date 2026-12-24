@@ -123,7 +123,8 @@ fn ensure_css() {
     let provider = gtk::CssProvider::new();
     if provider.load_from_data(css.as_bytes()).is_ok() {
         if let Some(screen) = gtk::gdk::Screen::default() {
-            gtk::StyleContext::add_provider_for_screen(&screen, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 5);
+            // Above the theme (theme.rs, USER): its `popover label` colour would grey the dots.
+            gtk::StyleContext::add_provider_for_screen(&screen, &provider, gtk::STYLE_PROVIDER_PRIORITY_USER + 1);
         }
     }
 }

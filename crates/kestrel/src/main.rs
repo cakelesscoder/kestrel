@@ -12,6 +12,8 @@ mod downloads;
 mod downloads_panel;
 mod engine;
 mod features;
+mod ffsync;
+mod gpu;
 mod import;
 mod internal;
 mod keys;
@@ -27,6 +29,7 @@ mod tab;
 mod tabstrip;
 mod theme;
 mod translate;
+mod update;
 mod wk;
 
 use gtk::gio;
@@ -100,6 +103,31 @@ fn a11y_bus_reachable() -> bool {
 fn main() -> glib::ExitCode {
     // `kestrel --features` lists WebKit's feature flags (WebGPU etc.) and exits.
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version") {
+        println!("Kestrel {}", env!("CARGO_PKG_VERSION"));
+        return glib::ExitCode::SUCCESS;
+    }
+    // Firefox started us to sync with it.
+    if ffsync::is_host(&args) {
+        return if ffsync::run_host() { glib::ExitCode::SUCCESS } else { glib::ExitCode::FAILURE };
+    }
+    // `kestrel --setup-firefox-sync`: let the Kestrel Sync add-on find us.
+    if args.iter().any(|a| a == "--setup-firefox-sync") {
+        return match ffsync::set_up() {
+            Ok(()) => {
+                println!("Firefox can now sync with Kestrel through the Kestrel Sync add-on.");
+                glib::ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("kestrel: {e}");
+                glib::ExitCode::FAILURE
+            }
+        };
+    }
+    let after_update = std::env::var_os(update::RESTORE_VAR).is_some();
+    unsafe { std::env::remove_var(update::RESTORE_VAR) };
+    // What we're about to set for ourselves, so a restart can start clean.
+    let ours: Vec<&str> = ["WEBKIT_DISABLE_DMABUF_RENDERER", "JSC_useSharedArrayBuffer", "NO_AT_BRIDGE"].into_iter().filter(|v| std::env::var_os(v).is_none()).collect();
     // `kestrel --import-check` lists importable profiles and test-decrypts their saved
     // passwords, printing counts only (never a username or password).
     if args.iter().any(|a| a == "--import-check") {
@@ -126,8 +154,10 @@ fn main() -> glib::ExitCode {
         }
         return glib::ExitCode::SUCCESS;
     }
-    // NVIDIA's proprietary driver can blank WebKit's DMA-BUF renderer under Wayland.
-    if std::path::Path::new("/proc/driver/nvidia/version").exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+    // NVIDIA's proprietary driver can blank WebKit's DMA-BUF renderer under Wayland. Only turn
+    // the renderer off when NVIDIA really draws this session: on a hybrid laptop the driver is
+    // loaded but the desktop runs on the other GPU, and the fallback halves the frame rate.
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() && gpu::nvidia_draws_session() {
         unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
 
@@ -185,9 +215,10 @@ fn main() -> glib::ExitCode {
         discard_timer();
         theme::on_change(internal::refresh_internal_pages);
         portal::init();
+        update::init();
     });
 
-    app.connect_command_line(|app, cl| {
+    app.connect_command_line(move |app, cl| {
         if let Some(a) = apps::current() {
             // Launching an app that's already open just brings its window up.
             match browser::windows().first() {
@@ -226,7 +257,7 @@ fn main() -> glib::ExitCode {
         if private {
             open_uris(&if uris.is_empty() { vec!["kestrel://newtab".into()] } else { uris }, true);
         } else if first_run {
-            let restored = settings::get().restore_session && session::restore();
+            let restored = (after_update || settings::get().restore_session) && session::restore();
             if !uris.is_empty() {
                 open_uris(&uris, false);
             } else if !restored {
@@ -262,5 +293,7 @@ fn main() -> glib::ExitCode {
         pdf::cleanup();
     });
 
-    app.run()
+    let code = app.run();
+    update::finish_restart(&ours);
+    code
 }

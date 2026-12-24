@@ -2,8 +2,8 @@
 //! panels, text, two accents), from a preset, Pywal or the user's own, plus overrides. From
 //! that and `settings::Appearance` come: the GTK stylesheet for the browser's own UI (with
 //! every layout option), the CSS variables internal pages use, the window background (solid,
-//! blurred wallpaper, or see-through) and niri's blur behind the window (same method as
-//! another app: our own ~/.config/niri/kestrel.kdl, included once, checked with `niri validate`).
+//! blurred wallpaper, or see-through) and niri's blur behind the window (in
+//! our own ~/.config/niri/kestrel.kdl, included once, checked with `niri validate`).
 
 use crate::settings::{self, Appearance};
 use gtk::gdk;

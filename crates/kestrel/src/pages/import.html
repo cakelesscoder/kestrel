@@ -35,6 +35,8 @@
     <div class=go><button class=primary id=go>Import</button><span class="muted loose" id=note>Already-present bookmarks and passwords are kept; history is merged.</span></div>
     <div id=result></div>
   </div>
+  <h2>Keep in sync</h2>
+  <div class="card opt" style="cursor:default;align-items:center"><div style="flex:1"><b>Two-way sync with Firefox</b><div class=d id=synctext>Bookmarks (added, edited, moved, deleted) and new history go both ways while Firefox is open, through the Kestrel Sync add-on. Private windows, passwords and cookies are never synced, and deleting history in one browser leaves the other alone.</div><div class=d id=syncstate style="margin-top:6px"></div></div><button id=syncgo>Set up</button></div>
 </div>
 <script>
 let profiles = [], sel = 0;
@@ -85,5 +87,12 @@ K.$('#go').onclick = async () => {
   b.disabled = false;
   b.textContent = 'Import again';
 };
+const showSync = (s) => {
+  K.$('#syncstate').textContent = s.last ? 'Last synced ' + K.ago(s.last) + '.' : s.ready ? 'Kestrel is ready. Add Kestrel Sync to Firefox to start.' : '';
+  K.$('#syncgo').textContent = s.ready ? 'Get the add-on' : 'Set up';
+  K.$('#syncgo').dataset.ready = s.ready ? '1' : '';
+};
+K.$('#syncgo').onclick = (e) => e.target.dataset.ready ? K.call('open', { url: 'https://github.com/cakelesscoder/kestrel/tree/master/firefox-addon#readme', newTab: true }) : K.call('ffsync.setup').then(showSync).catch((err) => K.toast(err.message));
+K.call('ffsync.status').then(showSync);
 K.call('import.profiles').then((v) => { profiles = v; sel = Math.max(0, profiles.findIndex((p) => p.default)); render(); });
 </script>

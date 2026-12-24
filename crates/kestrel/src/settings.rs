@@ -82,6 +82,8 @@ pub struct Settings {
     pub insert_badge: bool,
     /// Unload tabs not looked at for this many minutes (0 = never).
     pub discard_after_min: u32,
+    /// New versions: "auto" (install, then offer a restart) | "notify" | "off".
+    pub updates: String,
     pub hint_chars: String,
 
     // Appearance (theme, transparency, layout): see `Appearance`.
@@ -172,6 +174,7 @@ impl Default for Settings {
             vim_keys: false,
             insert_badge: false,
             discard_after_min: 30,
+            updates: "auto".into(),
             hint_chars: "asdfghjkl".into(),
             appearance: Appearance::default(),
             blur: "off".into(),

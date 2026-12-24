@@ -11,7 +11,7 @@ thread_local! {
     static ASKING: RefCell<Option<gtk::Dialog>> = const { RefCell::new(None) };
 }
 
-fn quit_now() {
+pub fn quit_now() {
     ASKING.with(|a| {
         if let Some(d) = a.borrow_mut().take() {
             unsafe { d.destroy() };

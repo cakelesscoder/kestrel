@@ -1,0 +1,22 @@
+{
+  "manifest_version": 2,
+  "name": "Kestrel Sync",
+  "version": "1.0.0",
+  "description": "Keeps bookmarks and history in step between Firefox and the Kestrel browser on this computer.",
+  "homepage_url": "https://github.com/cakelesscoder/kestrel",
+  "icons": { "48": "icons/kestrel-48.png", "96": "icons/kestrel-96.png" },
+  "permissions": ["bookmarks", "history", "nativeMessaging", "storage"],
+  "background": { "scripts": ["background.js"] },
+  "browser_action": {
+    "default_title": "Kestrel Sync",
+    "default_icon": { "48": "icons/kestrel-48.png", "96": "icons/kestrel-96.png" },
+    "default_popup": "popup.html"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "kestrel-sync@cakelesscoder",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["bookmarksInfo", "browsingActivity"] }
+    }
+  }
+}

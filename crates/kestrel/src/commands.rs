@@ -45,6 +45,7 @@ const LIST: &[Cmd] = &[
     Cmd { name: "settings", title: "Settings", keys: "" },
     Cmd { name: "appearance", title: "Appearance: themes, transparency, layout", keys: "" },
     Cmd { name: "import", title: "Import from Firefox: bookmarks, history, passwords, cookies", keys: "" },
+    Cmd { name: "update", title: "Check for Kestrel updates", keys: "" },
     Cmd { name: "install-app", title: "Install this site as an app", keys: "" },
     Cmd { name: "apps", title: "Web apps you've installed", keys: "" },
     Cmd { name: "open-in-browser", title: "Open this page in the browser (from a web app)", keys: "" },
@@ -222,6 +223,7 @@ pub fn run(win: &Rc<BrowserWindow>, line: &str) {
                 crate::star_menu::remove(win, &t.uri());
             }
         }
+        "update" => crate::update::check(true),
         "network-login" => crate::portal::open_login(win),
         "install-app" => {
             if let Some(t) = &tab {

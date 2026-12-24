@@ -13,11 +13,7 @@ fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-pub fn open() {
-    let path = crate::settings::data_dir().join("kestrel.db");
-    let conn = Connection::open(path).expect("open database");
-    conn.execute_batch(
-        "PRAGMA journal_mode=WAL;
+pub const SCHEMA: &str = "PRAGMA journal_mode=WAL;
          PRAGMA synchronous=NORMAL;
          CREATE TABLE IF NOT EXISTS history(
              url TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0,
@@ -31,8 +27,12 @@ pub fn open() {
              host TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(host, key));
          CREATE TABLE IF NOT EXISTS downloads(
              id INTEGER PRIMARY KEY, url TEXT NOT NULL, path TEXT NOT NULL, started INTEGER NOT NULL,
-             state TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0);",
-    )
+             state TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0);";
+
+pub fn open() {
+    let path = crate::settings::data_dir().join("kestrel.db");
+    let conn = Connection::open(path).expect("open database");
+    conn.execute_batch(SCHEMA)
     .expect("create tables");
     DB.with(|d| *d.borrow_mut() = Some(conn));
 }
